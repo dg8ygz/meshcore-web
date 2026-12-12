@@ -1,0 +1,334 @@
+import asyncio
+import contextlib
+import json
+import logging
+import math
+import os
+import sqlite3
+import time
+import re
+from collections import Counter
+import reference
+from activity import Activity
+from radio_stats import RadioStats
+from pathlib import Path
+from aiohttp import web
+from decoder import decode,resolve_route,outside_map_radius
+
+ROOT=Path(__file__).parent
+DB_PATH=Path(os.environ.get('MESHCORE_DB','/var/lib/meshcore-web/packets.sqlite3'))
+RAK_HOST=os.environ.get('RAK_HOST','127.0.0.1')
+RAK_PORT=int(os.environ.get('RAK_PORT','5001'))
+NODE_ID=os.environ.get('RAK_NODE_ID','0000000000000000000000000000000000000000000000000000000000000000')
+RETENTION_DAYS=7
+MAX_ROWS=100000
+MAX_NODES=5000
+log=logging.getLogger('meshcore')
+
+def device_time_status(packet):
+    """Detect the receiver's unset RTC; other timestamps remain unverified."""
+    stamp=packet.get('device_ts')
+    if not isinstance(stamp,(int,float)) or not math.isfinite(stamp) or stamp<=1577836800:
+        return 'unset'
+    uptime=packet.get('uptime_ms')
+    if isinstance(uptime,int) and 0<=uptime<=0xffffffff:
+        # MeshCore VolatileRTCClock starts at this fixed epoch. millis() wraps
+        # every 2**32 ms, while the RTC keeps accumulating seconds.
+        delta_ms=(stamp-1715770351)*1000-uptime
+        wraps=round(delta_ms/(2**32))
+        if wraps>=0 and abs(delta_ms-wraps*(2**32))<=5000:
+            return 'fallback'
+    return 'unverified'
+
+class Board:
+    def __init__(self):
+        DB_PATH.parent.mkdir(parents=True,exist_ok=True)
+        self.db=sqlite3.connect(DB_PATH)
+        self.db.row_factory=sqlite3.Row
+        self.db.executescript('''PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
+        PRAGMA journal_size_limit=8388608;
+        CREATE TABLE IF NOT EXISTS packets(id INTEGER PRIMARY KEY AUTOINCREMENT, received REAL NOT NULL,boot INTEGER NOT NULL,seq INTEGER NOT NULL,direction TEXT NOT NULL,kind INTEGER NOT NULL,hash TEXT NOT NULL,data TEXT NOT NULL,UNIQUE(boot,seq));
+        CREATE INDEX IF NOT EXISTS packets_time ON packets(received);
+        CREATE INDEX IF NOT EXISTS packets_hash ON packets(hash);
+        CREATE TABLE IF NOT EXISTS nodes(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS observed_hashes(hash TEXT PRIMARY KEY,last_seen REAL NOT NULL);''')
+        self.nodes={r['id']:json.loads(r['data']) for r in self.db.execute('SELECT * FROM nodes')}
+        self.nodes[NODE_ID]={'id':NODE_ID,'name':os.environ.get('RAK_NODE_NAME','Mein MeshCore'),'lat':float(os.environ.get('RAK_LAT','52')),'lon':float(os.environ.get('RAK_LON','8')),'role':2,'verified':True,'source':'local','last_seen':time.time()}
+        self.listeners=set(); self.connected=False; self.last_frame=0; self.last_heartbeat=0; self.last_packet=0
+        self.heartbeat={}; self.error='Verbindung wird aufgebaut';self.gaps=0;self.duplicates=0;self.invalid=0;self.boot=None;self.last_seq=None
+        latest=self.db.execute('SELECT boot,seq,received FROM packets ORDER BY id DESC LIMIT 1').fetchone()
+        if latest:
+            self.boot,self.last_seq=latest['boot'],latest['seq']
+            self.last_packet=latest['received']
+        self.last_cleanup=0
+        self.activity_cache={};self.activity_lock=asyncio.Lock();self.radio=RadioStats()
+        self.observed={r['hash']:r['last_seen'] for r in self.db.execute('SELECT * FROM observed_hashes')}
+        if not self.db.execute("SELECT 1 FROM meta WHERE key='rx_visibility_v2'").fetchone():
+            # Rebuild from actual RX records; legacy metadata and TX are not evidence.
+            self.observed={}
+            for node in self.nodes.values():node.pop('last_rx',None)
+            for row in self.db.execute("SELECT received,data FROM packets WHERE direction='rx'"):
+                packet=json.loads(row['data'])
+                if packet.get('route')=='flood':
+                    for prefix in packet.get('path',[]):
+                        if re.fullmatch(r'(?:[0-9A-F]{2}){1,3}',prefix):self.observed[prefix]=max(self.observed.get(prefix,0),row['received'])
+                advert=packet.get('advert')
+                if advert and advert['id'] in self.nodes:
+                    node=self.nodes[advert['id']];node['last_rx']=max(node.get('last_rx',0),row['received'])
+            self.db.execute('DELETE FROM observed_hashes')
+            self.db.executemany('INSERT INTO observed_hashes VALUES(?,?)',self.observed.items())
+            self.db.executemany('UPDATE nodes SET data=? WHERE id=?',((json.dumps(n),k) for k,n in self.nodes.items() if k!=NODE_ID))
+            self.db.execute("INSERT OR REPLACE INTO meta VALUES('rx_visibility_v2','1')");self.db.commit()
+        self.references=reference.ReferenceCatalog(DB_PATH.parent)
+        self.catalog=self.references.merged()
+        self.rebuild_node_index()
+    def rebuild_node_index(self):
+        self.activity_cache.clear()
+        self.route_nodes=dict(self.catalog)
+        for key,node in self.nodes.items():
+            merged=dict(node);merged['position_source']=node.get('source','radio')
+            ref=self.catalog.get(key)
+            if merged.get('lat') is None and ref and ref.get('lat') is not None:
+                for field in ('lat','lon','reference_name','reference_url','reference_last_seen'):merged[field]=ref[field]
+                merged['position_source']='reference'
+            self.route_nodes[key]=merged
+        self.node_index={}
+        for key,node in self.route_nodes.items():
+            eligible=not outside_map_radius(node,self.route_nodes[NODE_ID])
+            for length in (2,4,6):
+                # Empty entries retain the distinction between an unknown hash
+                # and a known hash whose candidates are all outside the radius.
+                candidates=self.node_index.setdefault(key[:length],[])
+                if eligible:candidates.append(node)
+    def visible_nodes(self,period='hour',route_observations=None):
+        duration={'hour':3600,'day':86400,'week':604800,'all':604800}.get(period,3600)
+        cutoff=time.time()-duration
+        evidence={NODE_ID:{'kind':'receiver','last_seen':None}}
+        for key,node in self.nodes.items():
+            if key!=NODE_ID and node.get('last_rx',0)>=cutoff:
+                evidence[key]={'kind':'received_advert','last_seen':node['last_rx']}
+        for prefix,seen in self.observed.items():
+            if seen<cutoff:continue
+            matches=self.node_index.get(prefix,[])
+            if len(matches)==1:
+                key=matches[0]['id']
+                if key not in evidence:evidence[key]={'kind':'rx_hop','last_seen':seen}
+                elif evidence[key]['kind']=='rx_hop':evidence[key]['last_seen']=max(evidence[key]['last_seen'],seen)
+        for key,seen in (route_observations or {}).items():
+            if seen>=cutoff and key not in evidence:evidence[key]={'kind':'rx_hop','last_seen':seen}
+        return [dict(self.route_nodes[k],observation=evidence[k]) for k in sorted(evidence) if k in self.route_nodes and not outside_map_radius(self.route_nodes[k],self.route_nodes[NODE_ID])]
+    def remember_path(self,path,now):
+        changed=False
+        for prefix in set(path):
+            if not re.fullmatch(r'(?:[0-9A-F]{2}){1,3}',prefix):continue
+            if prefix not in self.observed and self.node_index.get(prefix):changed=True
+            self.observed[prefix]=now
+            self.db.execute('INSERT OR REPLACE INTO observed_hashes VALUES(?,?)',(prefix,now))
+        return changed
+    def coverage(self,rows):
+        counts=Counter();resolved=ambiguous=total=0
+        for row in rows:
+            if row['direction']!='rx':continue
+            packet=json.loads(row['data'])
+            route=resolve_route(packet,self.route_nodes,NODE_ID,'rx',self.node_index)
+            for hop in route['hops']:
+                if hop['state'] in ('signed','receiver') or len(hop['hash'])>6:continue
+                total+=1
+                if hop.get('node') and hop['node'].get('lat') is not None:resolved+=1
+                elif hop['state']=='ambiguous':ambiguous+=1
+                else:counts[hop['hash']]+=1
+        return {'total':total,'resolved':resolved,'ambiguous':ambiguous,'missing':[{'hash':h,'count':n} for h,n in counts.most_common(12)]}
+    async def reference_loop(self):
+        while True:
+            if await self.references.refresh():
+                self.catalog=self.references.merged();self.rebuild_node_index()
+                self.publish('nodes',self.visible_nodes())
+                log.info('Knotenkatalog: %d Referenzen; Quellen %s',len(self.catalog),self.references.status())
+            self.publish('status',self.status())
+            await asyncio.sleep(60)
+    async def activity(self,period):
+        if period not in ('hour','day','week','all'):period='hour'
+        async with self.activity_lock:
+            cached=self.activity_cache.get(period)
+            if cached and time.time()-cached['generated_at']<30:return cached
+            now=time.time();duration={'hour':3600,'day':86400,'week':604800,'all':604800}[period]
+            nodes,index=self.route_nodes,self.node_index
+            result=Activity(nodes,index,NODE_ID)
+            max_id=self.db.execute('SELECT COALESCE(MAX(id),0) FROM packets').fetchone()[0]
+            cursor=self.db.execute("SELECT received,direction,data FROM packets WHERE direction='rx' AND received>=? AND id<=?",(now-duration,max_id))
+            try:
+                while rows:=cursor.fetchmany(300):
+                    for row in rows:result.add(row)
+                    await asyncio.sleep(0)
+            finally:cursor.close()
+            output=result.finish(period,now)
+            if nodes is self.route_nodes:self.activity_cache[period]=output
+            return output
+    def publish(self,kind,data):
+        for q in list(self.listeners):
+            if q.full():
+                # Tell the browser to reload bounded state instead of hiding a gap.
+                while not q.empty(): q.get_nowait()
+                q.put_nowait(('resync',{}))
+            else: q.put_nowait((kind,data))
+    def status(self):
+        now=time.time();healthy=self.connected and self.last_heartbeat>now-20
+        return {'connected':self.connected,'healthy':healthy,'host':RAK_HOST,'port':RAK_PORT,'last_heartbeat':self.last_heartbeat or None,'last_packet':self.last_packet or None,'error':self.error,'heartbeat':self.heartbeat,'sequence_gaps':self.gaps,'duplicates':self.duplicates,'invalid_frames':self.invalid,'retention_days':RETENTION_DAYS,'max_rows':MAX_ROWS,'server_time':now,'radio':self.radio.status(),'reference':{'name':'MeshCore → DM0MAX','url':reference.OFFICIAL_URL,'count':len(self.catalog),'sources':self.references.status()}}
+    def decorate(self,row,raw=False):
+        p=json.loads(row['data']);p['id']=row['id'];p['received_at']=row['received'];p['direction']=row['direction']
+        p['device_time_status']=device_time_status(p)
+        p['route_info']=resolve_route(p,self.route_nodes,NODE_ID,row['direction'],self.node_index)
+        if not raw: p.pop('raw',None)
+        return p
+    def receive(self,obj):
+        now=time.time()
+        if not isinstance(obj,dict) or obj.get('v')!=1: raise ValueError('Unbekanntes Streamformat')
+        boot=obj.get('boot');seq=obj.get('seq')
+        if not isinstance(boot,int) or not 0<=boot<=0xffffffff or not isinstance(seq,int) or not 0<=seq<=0xffffffff: raise ValueError('Ungültige Sequenz')
+        self.last_frame=now
+        if obj.get('type')=='heartbeat':
+            if obj.get('node')!=NODE_ID: raise ValueError('Geräteidentität stimmt nicht überein')
+            for k in ('uptime_ms','dropped','queued'):
+                if not isinstance(obj.get(k),int) or not 0<=obj[k]<=0xffffffff: raise ValueError('Ungültiger Heartbeat')
+            self.heartbeat=obj;self.last_heartbeat=now;self.error=None
+            radio=obj.get('radio')
+            if isinstance(radio,dict) and all(type(radio.get(k)) is int and 0<=radio[k]<=4294967 for k in ('tx_air_secs','rx_air_secs')):
+                if not self.radio.current or self.radio.current.get('boot')!=boot or now-self.radio.current['updated']>=55:
+                    self.radio.record({k:radio.get(k) for k in ('tx_air_secs','rx_air_secs','noise_floor')},boot,now)
+            self.publish('status',self.status());return
+        if obj.get('type')!='packet' or self.heartbeat.get('boot')!=boot: raise ValueError('Paket ohne gültigen Geräte-Heartbeat')
+        if obj.get('dir') not in ('rx','tx'): raise ValueError('Ungültige Richtung')
+        for k in ('rssi','snr'):
+            v=obj.get(k)
+            if v is not None and (not isinstance(v,(int,float)) or not math.isfinite(v) or not -250<=v<=100): raise ValueError('Ungültiger Signalwert')
+        for k in ('ts','uptime_ms'):
+            if not isinstance(obj.get(k),int) or not 0<=obj[k]<=0xffffffff: raise ValueError('Ungültige Gerätezeit')
+        try: p=decode(obj.get('raw'))
+        except ValueError as exc:
+            p={'kind':-1,'label':'Nicht dekodierbar','path':[],'route':'unknown','error':str(exc),'packet_hash':'','advert':None}
+        p.update({'raw':obj.get('raw'),'seq':seq,'boot':boot,'device_ts':obj['ts'],'uptime_ms':obj['uptime_ms'],'rssi':obj.get('rssi'),'snr':obj.get('snr')})
+        cursor=self.db.execute('INSERT OR IGNORE INTO packets(received,boot,seq,direction,kind,hash,data) VALUES(?,?,?,?,?,?,?)',(now,boot,seq,obj['dir'],p['kind'],p['packet_hash'],json.dumps(p,separators=(',',':'))))
+        if not cursor.rowcount: self.duplicates+=1;return
+        if self.boot==boot and self.last_seq is not None and seq>self.last_seq+1:self.gaps+=seq-self.last_seq-1
+        self.boot=boot;self.last_seq=seq;self.last_packet=now
+        nodes_changed=self.remember_path(p.get('path',[]) if obj['dir']=='rx' and p.get('route')=='flood' else [],now)
+        advert=p.get('advert')
+        if advert:
+            previous=self.nodes.get(advert['id'],{})
+            if advert.get('advert_ts',0)>=previous.get('advert_ts',0) and advert['id']!=NODE_ID:
+                advert.update({'last_seen':now,'source':'radio','last_rx':now if obj['dir']=='rx' else previous.get('last_rx',0)})
+                self.nodes[advert['id']]=advert
+                self.db.execute('INSERT OR REPLACE INTO nodes VALUES(?,?)',(advert['id'],json.dumps(advert)))
+                if len(self.nodes)>MAX_NODES:
+                    oldest=min((n for n in self.nodes.values() if n['id']!=NODE_ID),key=lambda n:n.get('last_seen',0))
+                    del self.nodes[oldest['id']];self.db.execute('DELETE FROM nodes WHERE id=?',(oldest['id'],))
+                self.rebuild_node_index();nodes_changed=True
+            elif obj['dir']=='rx' and advert['id'] in self.nodes and advert['id']!=NODE_ID:
+                # Older signed adverts still prove an RX observation, but cannot overwrite metadata.
+                previous['last_rx']=now
+                self.db.execute('UPDATE nodes SET data=? WHERE id=?',(json.dumps(previous),advert['id']))
+                self.rebuild_node_index();nodes_changed=True
+        self.db.commit()
+        if nodes_changed:self.publish('nodes',self.visible_nodes())
+        self.publish('packet',self.decorate({'data':json.dumps(p),'id':cursor.lastrowid,'received':now,'direction':obj['dir']}))
+    def cleanup(self):
+        now=time.time()
+        if now-self.last_cleanup<300:return
+        self.last_cleanup=now
+        self.db.execute('DELETE FROM packets WHERE received<?',(now-RETENTION_DAYS*86400,))
+        threshold=self.db.execute('SELECT id FROM packets ORDER BY id DESC LIMIT 1 OFFSET ?',(MAX_ROWS-1,)).fetchone()
+        if threshold:self.db.execute('DELETE FROM packets WHERE id<?',(threshold[0],))
+        self.observed={k:v for k,v in sorted(self.observed.items(),key=lambda x:-x[1])[:8192] if v>=now-RETENTION_DAYS*86400}
+        self.db.execute('DELETE FROM observed_hashes')
+        self.db.executemany('INSERT INTO observed_hashes VALUES(?,?)',self.observed.items())
+        self.db.commit();self.db.execute('PRAGMA wal_checkpoint(PASSIVE)')
+    async def collector(self):
+        while True:
+            writer=None
+            try:
+                reader,writer=await asyncio.wait_for(asyncio.open_connection(RAK_HOST,RAK_PORT,limit=4096),timeout=6)
+                self.connected=True;self.heartbeat={};self.last_heartbeat=0
+                self.publish('status',self.status());log.info('Stream verbunden: %s:%s',RAK_HOST,RAK_PORT)
+                while True:
+                    line=await asyncio.wait_for(reader.readline(),timeout=20)
+                    if not line:raise ConnectionError('Stream geschlossen')
+                    try:self.receive(json.loads(line))
+                    except (ValueError,TypeError,KeyError) as exc:
+                        self.invalid+=1;self.error=str(exc)
+                        # Identity/format violation requires a fresh authenticated-by-source session.
+                        if self.invalid%20==1:log.warning('Streamdaten verworfen: %s',exc)
+                    if time.time()-self.last_heartbeat>20:raise ConnectionError('Heartbeat fehlt')
+                    self.cleanup()
+            except asyncio.CancelledError:raise
+            except (OSError,ValueError,asyncio.TimeoutError) as exc:
+                self.error=str(exc) or 'Heartbeat-Timeout';log.warning('Stream getrennt: %s',self.error)
+            finally:
+                self.connected=False;self.publish('status',self.status())
+                if writer:
+                    writer.close()
+                    with contextlib.suppress(Exception):await asyncio.wait_for(writer.wait_closed(),2)
+            await asyncio.sleep(3)
+
+async def state(request):
+    b=request.app['board'];b.cleanup();now=time.time()
+    rows=b.db.execute('SELECT * FROM packets ORDER BY id DESC LIMIT 60').fetchall()
+    counts=dict(b.db.execute('SELECT direction,COUNT(*) FROM packets WHERE received>? GROUP BY direction',(now-3600,)).fetchall())
+    total=b.db.execute('SELECT COUNT(*) FROM packets').fetchone()[0]
+    activity=await b.activity(request.query.get('period','hour'))
+    return web.json_response({'status':b.status(),'receiver':b.nodes[NODE_ID],'nodes':b.visible_nodes(request.query.get('period','hour'),activity['observed_nodes']),'packets':[b.decorate(r) for r in rows],'counts_hour':counts,'stored':total,'coverage':b.coverage(rows),'neighbors':activity['neighbors']})
+async def activity_api(request):
+    return web.json_response(await request.app['board'].activity(request.query.get('period','hour')))
+async def quality_page(request):return web.FileResponse(ROOT/'static/quality.html')
+async def heatmap_page(request):return web.FileResponse(ROOT/'static/heatmap.html')
+async def packets(request):
+    b=request.app['board'];period=request.query.get('period','hour');duration={'hour':3600,'day':86400,'week':604800,'all':None}.get(period,3600)
+    try:limit=min(max(int(request.query.get('limit','100')),1),300)
+    except ValueError:raise web.HTTPBadRequest(text='Ungültiges Limit')
+    clauses=[];args=[]
+    if duration:clauses.append('received>=?');args.append(time.time()-duration)
+    direction=request.query.get('direction','all')
+    if direction in ('rx','tx'):clauses.append('direction=?');args.append(direction)
+    query='SELECT * FROM packets'+(' WHERE '+' AND '.join(clauses) if clauses else '')+' ORDER BY id DESC LIMIT ?'
+    rows=b.db.execute(query,args+[limit]).fetchall()
+    return web.json_response({'packets':[b.decorate(r) for r in rows]})
+async def detail(request):
+    try:pid=int(request.match_info['id'])
+    except ValueError:raise web.HTTPNotFound()
+    b=request.app['board'];row=b.db.execute('SELECT * FROM packets WHERE id=?',(pid,)).fetchone()
+    if not row:raise web.HTTPNotFound()
+    return web.json_response(b.decorate(row,True))
+async def events(request):
+    b=request.app['board']
+    if len(b.listeners)>=50:raise web.HTTPServiceUnavailable(text='Zu viele Liveverbindungen')
+    response=web.StreamResponse(headers={'Content-Type':'text/event-stream','Cache-Control':'no-cache','X-Accel-Buffering':'no'})
+    await response.prepare(request);q=asyncio.Queue(maxsize=64);b.listeners.add(q)
+    try:
+        await response.write(('event: status\ndata: '+json.dumps(b.status())+'\n\n').encode())
+        while True:
+            try:kind,data=await asyncio.wait_for(q.get(),10)
+            except asyncio.TimeoutError:kind,data='status',b.status()
+            await asyncio.wait_for(response.write(('event: '+kind+'\ndata: '+json.dumps(data,separators=(',',':'))+'\n\n').encode()),5)
+    except (ConnectionError,asyncio.TimeoutError,asyncio.CancelledError):pass
+    finally:b.listeners.discard(q)
+    return response
+async def index(request):return web.FileResponse(ROOT/'static/index.html')
+async def lifecycle(app):
+    app['board']=Board();task=asyncio.create_task(app['board'].collector());ref_task=asyncio.create_task(app['board'].reference_loop())
+    yield
+    task.cancel();ref_task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):await task
+    with contextlib.suppress(asyncio.CancelledError):await ref_task
+    app['board'].db.close()
+
+def create_app():
+    app=web.Application(client_max_size=1024)
+    app.cleanup_ctx.append(lifecycle)
+    app.router.add_get('/',index)
+    app.router.add_get('/quality',quality_page);app.router.add_get('/heatmap',heatmap_page);app.router.add_get('/api/activity',activity_api)
+    app.router.add_get('/api/state',state);app.router.add_get('/api/packets',packets);app.router.add_get('/api/packet/{id}',detail);app.router.add_get('/api/events',events)
+    app.router.add_static('/static/',ROOT/'static',show_index=False)
+    return app
+if __name__=='__main__':
+    logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
+    web.run_app(create_app(),host='127.0.0.1',port=8765,access_log=None,shutdown_timeout=5)

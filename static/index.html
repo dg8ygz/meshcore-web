@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101a23"><title>Empfänger · MeshCore Live</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23101a23'/%3E%3Cpath d='M18 3 8 18h8l-2 11 11-16h-9z' fill='%2368e2c3'/%3E%3C/svg%3E"><link rel="stylesheet" href="static/vendor/leaflet.css"><link rel="stylesheet" href="static/style.css"></head>
+<body>
+<header><a class="brand" href="./" aria-label="Empfänger MeshCore Startseite"><span class="brand-icon">ϟ</span><span><b>Empfänger<span class="brand-slash"> / </span>MESHCORE</b><small>FUNKNETZ · LOKALES FUNKNETZ</small></span></a><div class="head-right"><nav class="view-tabs" aria-label="Kartenansicht"><a class="selected" href="./">Live</a><a href="heatmap">Heatmap</a><a href="quality">SNR</a></nav><span id="status" class="status waiting"><i></i><span>Verbinde …</span></span><span class="clock" id="clock">--:--:--</span></div></header>
+<main>
+<aside>
+<div class="metrics metrics-compact"><div><b id="rxcount">—</b><span>RX / letzte Stunde</span></div><div><b id="txcount">—</b><span>TX / letzte Stunde</span></div><div><b id="nodecount">—</b><span>Knoten im Zeitraum</span></div><div><b id="lastseen">—</b><span>Letztes Paket</span></div><div><button id="neighborinfo" class="metric-button"><b id="neighborcount">—</b><span>Erkennbare Nachbarn ⓘ</span></button></div><div><button id="airinfo" class="metric-button"><b id="airtime">—</b><span>TX-Airtime · Messintervall ⓘ</span></button></div></div>
+<div class="feed-heading"><h2>Funkverkehr <span id="feedcount">0</span></h2><button id="pause" class="iconbutton" title="Liveansicht pausieren">Ⅱ Pause</button></div>
+<div class="filters"><label><span class="sr-only">Zeitraum</span><select id="period"><option value="hour">Letzte Stunde</option><option value="day">Letzter Tag</option><option value="week">Letzte Woche</option><option value="all">Gesamte Historie</option></select></label><div class="tabs" role="group" aria-label="Richtung"><button data-dir="all" class="selected">Alle</button><button data-dir="rx">RX</button><button data-dir="tx">TX</button></div></div>
+<div id="feed" class="feed" aria-label="Paketliste"><div class="empty">Warte auf den ersten Empfang …<small>Die Karte lernt Knoten aus signierten Knoteninfos.</small></div></div>
+<div class="aside-footer"><span id="stored">0 Pakete gespeichert</span><button id="info" class="textbutton">Wie liest man die Karte?</button></div>
+</aside>
+<section class="map-section" aria-label="Livekarte des MeshCore-Netzes"><div id="map"></div><canvas id="effects" aria-hidden="true"></canvas>
+<div class="map-top"><div class="map-title"><span class="live-dot"></span><div><b>Live am Empfänger</b><small>RAK4631 · 869,618 MHz</small></div></div><button id="home" class="mapbutton" title="Zum Standort Empfänger">⌖ Standort</button></div>
+<div id="offline" class="notice" hidden>Der Paketstream ist unterbrochen. Die letzte Historie bleibt sichtbar.</div>
+<button id="maphint" class="maphint" type="button" title="Zuordnung und fehlende Knotendaten anzeigen">Pfadzuordnung wird geladen …</button>
+<div class="map-bottom"><span><i class="dot mint"></i>Empfang</span><span><i class="dot amber"></i>Aussendung</span><span><i class="dash"></i>Rekonstruierter Pfad</span><button id="motion" class="textbutton">Animation an</button></div>
+<div class="health"><span id="heartbeat">Heartbeat: —</span><span id="loss">Pufferverluste: —</span></div>
+</section>
+</main>
+<dialog id="detail"><div class="dialog-header"><h2 id="detailtitle">Paketdetails</h2><button id="close" class="iconbutton" aria-label="Schließen">✕</button></div><div id="detailbody"></div></dialog>
+<script src="static/vendor/leaflet.js"></script><script src="static/app.js"></script>
+</body></html>

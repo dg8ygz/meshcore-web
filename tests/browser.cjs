@@ -1,0 +1,24 @@
+const BASE_URL=(process.env.BASE_URL||'http://127.0.0.1:8765/').replace(/\/?$/, '/');
+const { chromium }=require('playwright');
+const fs=require('fs');
+(async()=>{
+ fs.mkdirSync('test-results',{recursive:true});
+ const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+ const page=await browser.newPage({viewport:{width:1440,height:960}});
+ const errors=[];page.on('pageerror',e=>errors.push(String(e)));
+ page.on('console',m=>{if(m.type()==='error')errors.push(m.text())});
+ await page.goto(BASE_URL,{waitUntil:'domcontentloaded'});
+ await page.waitForTimeout(3000);
+ await page.screenshot({path:'test-results/desktop.png'});
+ await page.locator('#info').click();if(!await page.locator('dialog').isVisible())throw new Error('Info dialog failed');
+ await page.locator('#close').click();await page.locator('#pause').click();if(!/Weiter/.test(await page.locator('#pause').innerText()))throw new Error('Pause failed');
+ await page.locator('#pause').click();await page.locator('#period').selectOption('day');await page.locator('[data-dir="tx"]').click();
+ await page.waitForTimeout(500);await page.locator('[data-dir="all"]').click();
+ await page.setViewportSize({width:390,height:844});await page.waitForTimeout(500);
+ if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw new Error('Mobile horizontal overflow');
+ await page.screenshot({path:'test-results/mobile.png'});
+ const state=await (await page.request.get(BASE_URL+'api/state')).json();
+ console.log(JSON.stringify({title:await page.title(),errors,status:state.status,stored:state.stored,nodes:state.nodes.length,uiChecks:'info/pause/filter/mobile passed'}));
+ fs.writeFileSync('test-results/browser-result.json',JSON.stringify({errors,status:state.status,stored:state.stored,nodes:state.nodes.length},null,2));
+ await browser.close();if(errors.length)process.exit(1);
+})().catch(e=>{console.error(e);process.exit(1)});

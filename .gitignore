@@ -1,0 +1,24 @@
+# Local configuration and identities
+.env
+*.env
+!*.env.example
+config.local.*
+*.pem
+*.key
+*.p12
+*.pfx
+id_ed25519*
+id_rsa*
+*identity*
+*secret*
+backups/
+*.sqlite*
+reference-*.json
+*.log
+.venv/
+__pycache__/
+*.pyc
+node_modules/
+test-results/
+tests/*.png
+tests/*result.json
