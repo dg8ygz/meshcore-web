@@ -51,7 +51,7 @@ Build ist daher nicht als byteidentisch zugesagt.
 
 ## Flashdateien und Geräteeinstellungen
 
-Die Dateien stehen beim GitHub-Release `rak-stream2-public1`. Vor Verwendung die
+Die Dateien stehen beim [GitHub-Release rak-stream2-public1](https://github.com/dg8ygz/meshcore-web/releases/tag/rak-stream2-public1). Vor Verwendung die
 SHA256-Prüfsummen kontrollieren. Die vorgebauten Dateien verwenden die gesperrte
 Referenzkonfiguration: Für Ethernetzugriff zuerst mit eigener Collector-IP bauen.
 
@@ -103,3 +103,14 @@ rippleradios.com. Lizenztext in `LICENSE.MeshCore.txt`; bestehende Lizenzhinweis
 im vollständigen Quellarchiv bleiben erhalten. Lokale Ergänzungen stehen ebenfalls
 unter MIT. Private Schlüssel, Konfigurationsdumps und Betriebssicherungen sind
 nicht Bestandteil der Veröffentlichung.
+
+## Veröffentlichung
+
+Veröffentlicht am 13.12.2026 als experimentelles Prerelease, Quellpaket und
+Bauwerkzeuge im Webrepository ab Commit `5943d4c`. Das Release enthält neun
+Dateien: UF2, HEX, DFU-ZIP, vollständiges Quellarchiv, Patch, Lizenz,
+Paketversionsliste, Anleitung und SHA256-Prüfsummen. Uploadstatus und Dateigrößen
+wurden nach Veröffentlichung gegen die lokalen Artefakte geprüft.
+
+Die Release-Dateien sind ein eigener Firmware-Schnappschuss. Spätere Änderungen
+an der Webanwendung aktualisieren diese Images nicht automatisch.

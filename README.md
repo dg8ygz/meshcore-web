@@ -31,7 +31,7 @@ kein MQTT-Client und keine Standard-MeshCore-USB-Companion-Schnittstelle.
 Die eingesetzte Firmware muss diesen Stream bereitstellen. Der passende
 RAK4631-/RAK13800-Quellpatch, Bauskript und Anleitung stehen unter
 [firmware/rak4631](firmware/rak4631/README.md). Flashdateien und vollständiger
-Quellstand stehen beim Release `rak-stream2-public1`. Gerätesicherungen und
+Quellstand stehen beim Release [rak-stream2-public1](https://github.com/dg8ygz/meshcore-web/releases/tag/rak-stream2-public1). Gerätesicherungen und
 private Identitätsschlüssel sind nicht enthalten.
 
 Ein Heartbeat kommt etwa alle fünf Sekunden; `node` ist der öffentliche Schlüssel
