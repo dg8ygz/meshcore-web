@@ -13,3 +13,7 @@
 
 /* Reserve the left edge for Leaflet's zoom controls on both metric maps. */
 .map-bottom.heat-legend{left:72px;width:220px;min-width:0;max-width:calc(100% - 88px)}
+
+.packet-map-selection{position:absolute;z-index:650;top:152px;right:16px;max-width:calc(100% - 32px);display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid #f4bd6a;border-radius:8px;background:#10252a;color:#f4bd6a;font-size:12px;box-sizing:border-box}
+.packet-map-selection[hidden]{display:none}
+.packet-hop-label{font-size:10px;opacity:.9}

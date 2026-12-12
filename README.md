@@ -10,7 +10,7 @@ Python/aiohttp, SQLite und Leaflet; kein Frontend-Build nötig.
 - Prüfung signierter Knoteninfos; verschlüsselte Nachrichten bleiben verschlüsselt.
 - Metadaten: eigene Funkdaten, danach MeshCore-Katalog, danach DM0MAX als Ergänzung.
   Fremde Paketstreams werden nicht in die eigene Historie importiert.
-- Kartenradius 1.000 km. Mehrdeutige 1-Byte-Hops: mögliche Stationen bis 100 km
+- Kartenradius 1.000 km. Mehrdeutige 1-Byte-Hops: mögliche Stationen bis 300 km
   vom direkt benachbarten zugeordneten Hop, vorwärts oder rückwärts geprüft.
   Alle passenden Kandidaten stehen im Detail. Nur ein verbleibender räumlicher
   Kandidat wird mit ≈ zugeordnet; mehrere bleiben offen. Fehlende Positionen und
@@ -104,3 +104,9 @@ BASE_URL=http://127.0.0.1:8765/ npm run test:browser
 Lokale Konfigurationen, Identitätsschlüssel, Backups, Datenbanken und Testausgaben
 sind nicht Bestandteil dieses Repositorys. Leaflet liegt mit seiner Lizenz unter
 `static/vendor/`. Kartenkacheln kommen direkt von OpenStreetMap.
+
+Die Paketdetails bieten „Hops auf Karte anzeigen“: zugeordnete Hops und alle
+räumlich passenden Kandidaten erscheinen für das ausgewählte Paket auf der
+Livekarte. Orange markiert mögliche Stationen; ein Klick zeigt Name, Hash und
+Kennung. Mehrdeutige Kandidaten bekommen keine erfundenen Verbindungslinien.
+Die Auswahl lässt sich mit ✕ ausblenden; ein Zeitraumwechsel entfernt sie ebenfalls.

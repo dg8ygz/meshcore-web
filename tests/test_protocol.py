@@ -43,15 +43,15 @@ class ProtocolTests(unittest.TestCase):
     def test_same_payload_grouped_across_paths(self):
         self.assertEqual(decode('1501AA1234')['packet_hash'],decode('1502AABB1234')['packet_hash'])
 
-    def test_short_hop_uses_adjacent_100km_candidates(self):
+    def test_short_hop_uses_adjacent_300km_candidates(self):
         nodes={k:dict(id=k,name=k,lat=lat,lon=8) for k,lat in
-               [('AA00',52.1),('AA11',55),('BB00',52),('CC00',52.2)]}
+               [('AA00',54),('AA11',56),('BB00',52),('CC00',52.2)]}
         nodes['AA22']=dict(id='AA22',name='No position',lat=None,lon=None)
         p={'route':'flood','path':['AA'],'origin':'BB00'}
         r=resolve_route(p,nodes,'CC00','rx')
         h=r['hops'][1]
         self.assertEqual(h['node']['id'],'AA00')
-        self.assertEqual(h['method'],'nearby_100km')
+        self.assertEqual(h['method'],'nearby_300km')
         self.assertEqual(h['unlocated_candidates'],1)
         self.assertEqual(len(h['anchors']),2)
         self.assertTrue(all(s['probable'] for s in r['segments']))
@@ -63,7 +63,7 @@ class ProtocolTests(unittest.TestCase):
 
     def test_short_hop_backwards_chain_and_gap(self):
         nodes={k:dict(id=k,name=k,lat=lat,lon=8) for k,lat in
-               [('AA00',52),('AA11',55),('BB00',52.1),('BB11',55),('CC00',52.2)]}
+               [('AA00',52),('AA11',56),('BB00',52.1),('BB11',56),('CC00',52.2)]}
         p={'route':'flood','path':['AA','BB']}
         r=resolve_route(p,nodes,'CC00','rx')
         self.assertEqual([h['node']['id'] for h in r['hops']],['AA00','BB00','CC00'])
@@ -75,7 +75,7 @@ class ProtocolTests(unittest.TestCase):
 
     def test_short_hop_no_nearby_or_unknown_coordinates(self):
         nodes={k:dict(id=k,name=k,lat=lat,lon=8) for k,lat in
-               [('AA00',54),('AA11',55),('CC00',52)]}
+               [('AA00',56),('AA11',57),('CC00',52)]}
         r=resolve_route({'route':'flood','path':['AA']},nodes,'CC00','rx')
         self.assertEqual(r['hops'][0]['nearby_candidates'],[])
         self.assertIsNone(r['hops'][0]['node'])
@@ -83,8 +83,8 @@ class ProtocolTests(unittest.TestCase):
 
     def test_short_hop_alternatives_do_not_become_anchors(self):
         nodes={k:dict(id=k,name=k,lat=lat,lon=8) for k,lat in
-               [('AA00',52),('AA11',52.1),('AA22',55),
-                ('BB00',52.2),('BB11',52.3),('BB22',55),('CC00',52.4)]}
+               [('AA00',52),('AA11',52.1),('AA22',56),
+                ('BB00',52.2),('BB11',52.3),('BB22',56),('CC00',52.4)]}
         r=resolve_route({'route':'flood','path':['AA','BB']},nodes,'CC00','rx')
         self.assertNotIn('nearby_candidates',r['hops'][0])
         self.assertEqual(len(r['hops'][1]['nearby_candidates']),2)

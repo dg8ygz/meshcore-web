@@ -7,7 +7,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.exceptions import InvalidSignature
 TYPES={0:'Anfrage',1:'Antwort',2:'Direktnachricht',3:'Bestätigung',4:'Knoteninfo',5:'Gruppennachricht',6:'Gruppendaten',7:'Anonyme Anfrage',8:'Pfadantwort',9:'Trace',10:'Mehrteilig',11:'Steuerung',15:'Benutzerdefiniert'}
 MAP_RADIUS_KM=1000
-HOP_RADIUS_KM=100
+HOP_RADIUS_KM=300
 
 def distance_km(a,b):
     """Great-circle distance; missing/invalid coordinates are not a zero distance."""
@@ -108,14 +108,14 @@ def resolve_route(packet,nodes,receiver_id,direction,index=None):
             hop.update(nearby_radius_km=HOP_RADIUS_KM,
                        anchors=[{'id':a['id'],'name':a.get('name',a['id'])} for a in anchors],
                        unlocated_candidates=sum(distance_km(n,receiver) is None for n in candidates),
-                       nearby_candidates=[{'id':n['id'],'name':n.get('name',n['id']),
+                       nearby_candidates=[{'id':n['id'],'name':n.get('name',n['id']),'lat':n['lat'],'lon':n['lon'],
                            'distances_km':[round(distance_km(n,a),1) for a in anchors]} for n in sorted(nearby,key=lambda n:min(distance_km(n,a) for a in anchors))])
             if len(nearby)==1:
-                hop.update(node=nearby[0],state='probable',method='nearby_100km');changed=True
+                hop.update(node=nearby[0],state='probable',method='nearby_300km');changed=True
         if not changed:break
     segments=[]
     for hop_index,(left,right) in enumerate(zip(hops,hops[1:])):
         a,b=left.get('node'),right.get('node')
         if a and b and a['id']!=b['id'] and a.get('lat') is not None and b.get('lat') is not None:
             segments.append({'hop_index':hop_index,'from_id':a['id'],'to_id':b['id'],'from':[a['lat'],a['lon']],'to':[b['lat'],b['lon']],'probable':left['state']=='probable' or right['state']=='probable'})
-    return {'hops':hops,'segments':segments,'note':'Regional vermutete Zuordnung innerhalb 1.000 km um Empfänger. Mehrdeutige 1-Byte-Hops: Kandidaten bis 100 km vom unmittelbar benachbarten zugeordneten Hop; ohne Position nicht räumlich prüfbar. ≈ ist eine Vermutung, kein Identitätsnachweis.'}
+    return {'hops':hops,'segments':segments,'note':'Regional vermutete Zuordnung innerhalb 1.000 km um Empfänger. Mehrdeutige 1-Byte-Hops: Kandidaten bis 300 km vom unmittelbar benachbarten zugeordneten Hop; ohne Position nicht räumlich prüfbar. ≈ ist eine Vermutung, kein Identitätsnachweis.'}
