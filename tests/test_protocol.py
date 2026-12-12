@@ -91,6 +91,64 @@ class ProtocolTests(unittest.TestCase):
         self.assertTrue(all(h['node'] is None for h in r['hops'][:2]))
         self.assertEqual(r['segments'],[])
 
+class LocalTxHopTests(unittest.TestCase):
+    def setUp(self):
+        self.own='DB61DC'+'00'*29
+        self.other='DB61DC'+'11'*29
+        self.nodes={key:dict(id=key,name=key,lat=52,lon=8)
+                    for key in (self.own,self.other,'DB61DC'+'22'*29)}
+        self.nodes[self.own].update(name='Local receiver',source='local')
+
+    def test_local_tx_suffix_overrides_catalog_collision_for_all_widths(self):
+        for width in (2,4,6):
+            prefix=self.own[:width]
+            for index in (None,{prefix:list(self.nodes.values())}):
+                with self.subTest(width=width,indexed=index is not None):
+                    r=resolve_route({'route':'flood','path':[prefix]},self.nodes,self.own,'tx',index)
+                    self.assertEqual(len(r['hops']),1)
+                    h=r['hops'][0]
+                    self.assertEqual(h['node']['id'],self.own)
+                    self.assertEqual(h['state'],'transmitter')
+                    self.assertEqual(h['method'],'local_tx_suffix')
+                    self.assertNotIn('nearby_candidates',h)
+
+    def test_same_prefix_in_rx_or_before_gap_is_not_local_identity(self):
+        for direction,path in [('rx',['DB']),('tx',['DB','FF','DB'])]:
+            with self.subTest(direction=direction):
+                r=resolve_route({'route':'flood','path':path},self.nodes,self.own,direction)
+                self.assertNotEqual(r['hops'][0]['state'],'transmitter')
+                self.assertNotEqual((r['hops'][0]['node'] or {}).get('id'),self.own)
+                self.assertEqual(r['segments'],[])
+
+    def test_missing_local_identity_or_mismatched_suffix_not_forced(self):
+        for source in ('radio','reference',None):
+            self.nodes[self.own]['source']=source
+            r=resolve_route({'route':'flood','path':['DB']},self.nodes,self.own,'tx')
+            self.assertEqual(r['hops'][0]['state'],'ambiguous')
+            self.assertIsNone(r['hops'][0]['node'])
+        self.nodes[self.own]['source']='local'
+        for path in ([],['FF'],['']):
+            r=resolve_route({'route':'flood','path':path},self.nodes,self.own,'tx')
+            self.assertFalse(any(h['state']=='transmitter' for h in r['hops']))
+        r=resolve_route({'route':'flood','path':['DB']},self.nodes,'missing','tx')
+        self.assertIsNone(r['hops'][0]['node'])
+        r=resolve_route({'route':'direct','path':['DB']},self.nodes,self.own,'tx')
+        self.assertEqual(r['hops'],[])
+
+    def test_tx_anchor_never_bridges_an_unresolved_hop(self):
+        self.nodes['AA00']=dict(id='AA00',name='Origin',lat=52.1,lon=8)
+        r=resolve_route({'route':'flood','origin':'AA00','path':['FF','DB']},self.nodes,self.own,'tx')
+        self.assertEqual(r['hops'][-1]['state'],'transmitter')
+        self.assertEqual(r['segments'],[])
+
+    def test_known_adjacent_hop_connects_to_local_sender(self):
+        self.nodes['AA00']=dict(id='AA00',name='Previous hop',lat=52.1,lon=8)
+        r=resolve_route({'route':'flood','path':['AA','DB']},self.nodes,self.own,'tx')
+        self.assertEqual(len(r['segments']),1)
+        self.assertEqual(r['segments'][0]['from_id'],'AA00')
+        self.assertEqual(r['segments'][0]['to_id'],self.own)
+        self.assertTrue(r['segments'][0]['probable'])
+
 class CollectorTests(unittest.TestCase):
     def setUp(self):
         import app

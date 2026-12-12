@@ -1,3 +1,14 @@
+# DER ÜBERSETZER: Rohpakete lesen und mögliche Wege zuordnen
+# Das Funkgerät liefert Hextext: je zwei Zeichen (z. B. DB) beschreiben ein Byte.
+# decode liest Typ, Wegkürzel und gegebenenfalls die signierte Knoteninfo daraus.
+# resolve_route vergleicht Wegkürzel mit dem Stationsverzeichnis und liefert
+# hops (Stationen/Kandidaten) sowie segments (zeichnbare Verbindungen).
+#
+# Ein kurzes Kürzel ist NICHT eindeutig: viele Schlüssel können mit DB beginnen.
+# Eine Signatur bestätigt die Herkunft einer Knoteninfo, nicht ihren Standort
+# oder den tatsächlich durchlaufenen Funkweg. Verschlüsseltes bleibt verschlüsselt.
+# Nur unmittelbar benachbarte zugeordnete Hops dürfen eine Verbindung bekommen.
+
 """MeshCore v1 wire decoder, matching repeater-v1.19.0 (a292187)."""
 import hashlib
 import math
@@ -9,6 +20,8 @@ TYPES={0:'Anfrage',1:'Antwort',2:'Direktnachricht',3:'Bestätigung',4:'Knoteninf
 MAP_RADIUS_KM=1000
 HOP_RADIUS_KM=300
 
+# Luftlinie zwischen zwei Stationen berechnen. Fehlende Angaben ergeben
+# None (unbekannt), niemals eine erfundene Entfernung von null Kilometern.
 def distance_km(a,b):
     """Great-circle distance; missing/invalid coordinates are not a zero distance."""
     if not a or not b:return None
@@ -17,6 +30,8 @@ def distance_km(a,b):
     return coordinate_distance(*coords)
 
 @lru_cache(maxsize=65536)
+# Die Erdkrümmung berücksichtigen und Koordinaten auf Plausibilität prüfen.
+# Wiederholte Berechnungen derselben Koordinaten werden zwischengespeichert.
 def coordinate_distance(lat_a,lon_a,lat_b,lon_b):
     coords=(lat_a,lon_a,lat_b,lon_b)
     if any(v is None or not math.isfinite(v) for v in coords):return None
@@ -25,22 +40,30 @@ def coordinate_distance(lat_a,lon_a,lat_b,lon_b):
     h=math.sin((lat2-lat1)/2)**2+math.cos(lat1)*math.cos(lat2)*math.sin((lon2-lon1)/2)**2
     return 6371.0088*2*math.asin(math.sqrt(max(0,min(1,h))))
 
+# Nur bekannte Standorte außerhalb von 1.000 km ausschließen.
+# Ohne Position ist diese räumliche Prüfung nicht möglich.
 def outside_map_radius(node,receiver):
     distance=distance_km(node,receiver)
     return distance is not None and distance>MAP_RADIUS_KM
 
+# Hextext in lesbare Felder übersetzen; kaputte Längen werden abgelehnt.
+# Nur signierte Knoteninfos dürfen Namen und Positionen als Funkwissen liefern.
 def decode(raw_hex):
     if not isinstance(raw_hex,str) or len(raw_hex)>510 or len(raw_hex)%2:
         raise ValueError('Ungültige Paketlänge')
     try: raw=bytes.fromhex(raw_hex)
     except ValueError: raise ValueError('Ungültige Hexdaten') from None
     if len(raw)<3: raise ValueError('Paket zu kurz')
+    # Das erste Byte packt Route, Pakettyp und Version in einzelne Bitgruppen.
+    # & liest ausgewählte Bits; >> verschiebt sie an die lesbare Zahlenposition.
     header=raw[0]; route=header&3; kind=(header>>2)&15; version=header>>6
     result={'kind':kind,'label':TYPES.get(kind,'Unbekannt'),'route':'flood' if route in (0,1) else 'direct','version':version,'encrypted':kind in (0,1,2,5,6,7,8),'path':[],'advert':None,'origin':None}
     if version: raise ValueError('Noch nicht unterstützte Paketversion')
     pos=5 if route in (0,3) else 1
     if len(raw)<=pos: raise ValueError('Transportkopf unvollständig')
     plen=raw[pos]; pos+=1
+    # Die Pfadangabe enthält sowohl Breite als auch Anzahl der Wegkürzel.
+    # Zwei Hexzeichen entsprechen einem Byte: DB / DB61 / DB61DC sind 1/2/3 Byte.
     width=(plen>>6)+1; count=plen&63; size=width*count
     if width==4 or size>64 or len(raw)<=pos+size: raise ValueError('Ungültiger oder abgeschnittener Pfad')
     result['path']=[raw[pos+i:pos+i+width].hex().upper() for i in range(0,size,width)]
@@ -51,6 +74,8 @@ def decode(raw_hex):
     if kind==4:
         if len(payload)<101: raise ValueError('Knoteninfo unvollständig')
         key=payload[:32]; stamp=struct.unpack_from('<I',payload,32)[0]; sig=payload[36:100]; app=payload[100:]
+        # Mit dem öffentlichen Schlüssel prüfen, ob die Knoteninfo unverändert
+        # vom zugehörigen Schlüsselinhaber stammt. Das prüft nicht die Geoposition.
         try: Ed25519PublicKey.from_public_bytes(key).verify(sig,key+payload[32:36]+app)
         except (InvalidSignature,ValueError):
             result['advert_error']='Signatur ungültig';return result
@@ -69,6 +94,10 @@ def decode(raw_hex):
         result['advert']={'id':result['origin'],'name':name,'lat':lat,'lon':lon,'role':flags&15,'advert_ts':stamp,'verified':True}
     return result
 
+# Den Weg für die Karte aufbereiten. Zustände: signed = signierter Ursprung,
+# receiver/transmitter = eigene Empfangs-/Sendestation, probable = Vermutung,
+# ambiguous = mehrere Kandidaten, unknown = unbekannt, out_of_range = zu weit.
+# Diese Funktion setzt bei TX den identitätsgeprüften lokalen Collector voraus.
 def resolve_route(packet,nodes,receiver_id,direction,index=None):
     """Never bridge missing/ambiguous hops; direct routes are not RX history."""
     if packet.get('route')!='flood': return {'hops':[], 'segments':[], 'note':'Direktroute: keine beobachtete Wegstrecke'}
@@ -76,7 +105,17 @@ def resolve_route(packet,nodes,receiver_id,direction,index=None):
     if packet.get('origin'):
         n=nodes.get(packet['origin'])
         hops.append({'hash':packet['origin'][:8],'node':n,'state':'signed' if n else 'unknown'})
-    for prefix in packet.get('path',[]):
+    path=packet.get('path',[])
+    for path_index,prefix in enumerate(path):
+        # TX comes from our identity-checked collector stream. When forwarding
+        # a flood, MeshCore appends its own hash before logging the transmission.
+        # Only this final matching entry is local evidence, not a catalog guess.
+        if (direction=='tx' and path_index==len(path)-1 and receiver
+                and receiver.get('source')=='local' and len(prefix) in (2,4,6)
+                and receiver_id.startswith(prefix)):
+            hops.append({'hash':prefix,'node':receiver,'state':'transmitter',
+                         'method':'local_tx_suffix'})
+            continue
         candidates=index.get(prefix,[]) if index is not None else [n for k,n in nodes.items() if k.startswith(prefix)]
         known=prefix in index if index is not None else bool(candidates)
         # Restrict known locations before resolving. Unknown locations remain
@@ -113,6 +152,8 @@ def resolve_route(packet,nodes,receiver_id,direction,index=None):
             if len(nearby)==1:
                 hop.update(node=nearby[0],state='probable',method='nearby_300km');changed=True
         if not changed:break
+    # Erst hier entstehen Linien. Beide Enden müssen zugeordnet und benachbart
+    # sein: A -> unbekannt -> B darf niemals als direkte Linie A -> B erscheinen.
     segments=[]
     for hop_index,(left,right) in enumerate(zip(hops,hops[1:])):
         a,b=left.get('node'),right.get('node')

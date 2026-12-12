@@ -1,14 +1,25 @@
+# DIE AUSWERTUNG: welche Abschnitte wurden im eigenen Empfang beobachtet?
+# Diese Datei zählt rekonstruierbare Abschnitte aus RX-Paketen für die Heatmap.
+# Sie zählt keine Gespräche und ergänzt keine Strecke über unbekannte Hops hinweg.
+# Eine weitere empfangene Kopie zählt erneut; eine eigene TX-Kopie zählt nicht.
+# RSSI (Empfangspegel) und SNR (Signal/Rausch-Verhältnis) wurden hier am Empfänger
+# gemessen. Sie dürfen nur dem zugeordneten letzten Hop vor DB0BI zugerechnet
+# werden, nicht jeder weit entfernten Station im gesamten Paketpfad.
+
 """Observed RX hop frequency; neither end-to-end sessions nor inferred missing hops."""
 import json
 import math
 from decoder import resolve_route,distance_km,MAP_RADIUS_KM
 
 class Activity:
+    # Leere Zähler für Strecken, Nachbarn und beobachtete Stationen anlegen.
     def __init__(self,nodes,index,receiver):
         self.nodes=nodes;self.index=index;self.receiver=receiver
         self.edges={};self.neighbors={};self.rx_packets=0;self.mapped_packets=0
         self.observed_nodes={}
         self.route_cache={}
+    # Ein RX-Paket auswerten. Pro Paket zählt jeder Abschnitt höchstens einmal.
+    # Ein fehlender oder mehrdeutiger Hop wird nicht übersprungen.
     def add(self,row):
         p=json.loads(row['data'])
         if row['direction']!='rx':return
@@ -47,6 +58,8 @@ class Activity:
                     neighbor[field+'_max']=max(neighbor.get(field+'_max',value),value)
                     if row['received']>=neighbor.get(field+'_last_at',0):
                         neighbor[field+'_last']=value;neighbor[field+'_last_at']=row['received']
+    # Zähler in Anzeigedaten umwandeln, Mittelwerte berechnen und
+    # maximal die 300 häufigsten Strecken für die Karte bereitstellen.
     def finish(self,period,now):
         def node(key):return {k:self.nodes[key][k] for k in ('id','name','lat','lon')}
         neighbors=[]

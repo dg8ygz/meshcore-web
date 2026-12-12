@@ -1,3 +1,13 @@
+# DAS NAMENS- UND STANDORTVERZEICHNIS
+# Öffentliche Kataloge ergänzen Namen und Positionen zu vollständigen Schlüsseln.
+# Sie liefern keine fremden Funkpakete für unsere Historie. Vorrang hat der
+# MeshCore-Katalog; DM0MAX ergänzt fehlende Einträge oder Angaben. Eigene
+# Funk-Knoteninfos erhalten ihren Vorrang anschließend in app.py.
+#
+# Cache bedeutet eine gespeicherte Kopie: bei einem Ausfall der Quelle bleibt
+# der letzte gültige Stand nutzbar. Dessen Alter und Abruffehler bleiben sichtbar.
+# Katalogwissen allein beweist weder einen eigenen Empfang noch einen Funkweg.
+
 """Public node metadata only. External packets/messages are never imported."""
 import asyncio
 import json
@@ -17,6 +27,8 @@ OFFICIAL_URL='https://map.meshcore.io/'
 OFFICIAL_API='https://map.meshcore.io/api/v1/nodes?binary=1&short=1'
 ROLE_NAMES={1:'chat',2:'repeater',3:'room',4:'sensor'}
 
+# Fremde Katalogfelder vereinheitlichen und ungültige Einträge aussortieren.
+# Der vollständige 32-Byte-Schlüssel ist die Identität, nicht der Anzeigename.
 def normalize_nodes(items,source='dm0max'):
     name,url=(OFFICIAL_NAME,OFFICIAL_URL) if source=='meshcore' else (SOURCE_NAME,SOURCE_URL)
     if not isinstance(items,list) or len(items)>MAX_NODES:raise ValueError('Ungültiger Knotenkatalog')
@@ -40,6 +52,7 @@ def normalize_nodes(items,source='dm0max'):
     if not result:raise ValueError('Knotenkatalog enthält keine gültigen Einträge')
     return result
 
+# Die letzte gespeicherte Katalogkopie lesen und Größe/Zeitpunkt prüfen.
 def load_cache(path,source='dm0max'):
     if not path.exists():return {},0
     if path.stat().st_size>40_000_000:raise ValueError('Knotencache zu groß')
@@ -49,6 +62,8 @@ def load_cache(path,source='dm0max'):
     if not isinstance(stamp,(int,float)) or not math.isfinite(stamp) or not 0<stamp<time.time()+300:raise ValueError('Ungültiger Cachezeitpunkt')
     return normalize_nodes(data.get('nodes'),source),stamp
 
+# Aus dem öffentlichen DM0MAX-Datenstrom nur die Knotenliste übernehmen.
+# Andere Nachrichten im Datenstrom werden nicht in unser Archiv importiert.
 async def fetch_catalog(path):
     timeout=aiohttp.ClientTimeout(total=30)
     async with aiohttp.ClientSession(timeout=timeout,headers={'User-Agent':'MeshCore-Web/1.0 (public node metadata; HAMNET)'}) as session:
@@ -65,6 +80,8 @@ async def fetch_catalog(path):
     raise ValueError('Keine Knotenliste im öffentlichen Datenstrom')
 
 
+# Nur Schlüssel, Name, Position, Rolle und Referenzzeit speichern.
+# Erst eine neue Datei schreiben, dann die alte ersetzen: kein halber Cache.
 def save_cache(path,nodes,stamp):
     # Persist only minimal metadata. Never retain messages, adverts or packet feeds.
     minimal=[{'id':n['id'],'name':n['name'],'lat':n['lat'],'lon':n['lon'],
@@ -76,6 +93,7 @@ def save_cache(path,nodes,stamp):
     tmp.replace(path)
 
 
+# Die kurzen Feldnamen des offiziellen Katalogs in unser Format übersetzen.
 def official_node(item):
     if not isinstance(item,dict):return None
     key=item.get('pk')
@@ -88,6 +106,8 @@ def official_node(item):
     except ValueError:return None
 
 
+# Den offiziellen Katalog portionsweise lesen. Das Binärformat MessagePack
+# spart Übertragungsgröße; Größenlimits begrenzen den Speicherbedarf.
 async def fetch_official(path):
     # Stream MessagePack entries to avoid holding the global raw catalogue in RAM.
     nodes={};count=None;seen=0;size=0
@@ -115,6 +135,8 @@ async def fetch_official(path):
     return nodes,stamp
 
 
+# Die primäre Quelle bevorzugen; die zweite füllt fehlende Angaben.
+# Es wird immer nach dem vollständigen Schlüssel zusammengeführt.
 def merge_catalogs(primary,secondary):
     merged=dict(secondary)
     for key,node in primary.items():
@@ -129,6 +151,8 @@ def merge_catalogs(primary,secondary):
 
 
 class ReferenceCatalog:
+    # Beide Quellen unabhängig laden, damit der Ausfall einer Quelle
+    # den brauchbaren Stand der anderen nicht verdrängt.
     def __init__(self,directory):
         self.sources={}
         for key,name,url,file in [('meshcore',OFFICIAL_NAME,OFFICIAL_URL,'reference-meshcore.json'),('dm0max',SOURCE_NAME,SOURCE_URL,'reference-nodes.json')]:
@@ -137,14 +161,18 @@ class ReferenceCatalog:
             except (OSError,ValueError,TypeError) as exc:error=str(exc)
             self.sources[key]={'name':name,'url':url,'path':path,'nodes':nodes,'updated':stamp,'error':error,'next_attempt':stamp+REFRESH_SECONDS if stamp else 0}
 
+    # Die beiden Katalogstände mit ihrer festgelegten Priorität zusammenführen.
     def merged(self):return merge_catalogs(self.sources['meshcore']['nodes'],self.sources['dm0max']['nodes'])
 
+    # Alter, Fehler und Anzahl der Einträge je Quelle für die Anzeige melden.
     def status(self):
         return [{'id':key,'name':s['name'],'url':s['url'],'count':len(s['nodes']),
                  'updated':s['updated'] or None,'error':s['error'],
                  'stale':bool(s['updated'] and time.time()-s['updated']>86400)}
                 for key,s in self.sources.items()]
 
+    # Fällige Quellen abrufen: nach Erfolg in einer Stunde, nach Fehler
+    # in 15 Minuten erneut versuchen. Fehler löschen den letzten gültigen Stand nicht.
     async def refresh(self):
         async def one(key,s):
             if time.time()<s['next_attempt']:return False

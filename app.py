@@ -1,3 +1,18 @@
+# DIE ZENTRALE: vom eigenen Funkgerät zur Webseite
+# Lesereihenfolge: app.py -> decoder.py -> reference.py -> activity.py -> static/app.js.
+# 1. collector liest den laufenden Datenstrom des eigenen RAK-Funkgeräts.
+# 2. receive prüft die Angaben und speichert Pakete in einer SQLite-Datenbank
+#    (einer Datei mit durchsuchbaren Tabellen). decoder übersetzt die Funkdaten.
+# 3. Die Funktionen am Dateiende beantworten die Leseanfragen des Browsers.
+# 4. events liefert neue Ereignisse sofort; ein Neuladen der Seite ist unnötig.
+#
+# Begriffe: RX = hier empfangen, TX = hier gesendet; Hop = eine Zwischenstation.
+# Ein Heartbeat ist das regelmäßige Lebenszeichen des Geräts. boot bezeichnet
+# seinen aktuellen Start, seq die laufende Paketnummer. None bedeutet unbekannt,
+# nicht null gemessen. Ein Knoten ist eine Station, seine id der volle Schlüssel.
+# Ein empfangenes Paket kann weitergeleitet sein: RX beweist keinen Direktkontakt.
+# Die Webseite steuert weder Sender noch Firmware; sie liest und stellt dar.
+
 import asyncio
 import contextlib
 import json
@@ -25,6 +40,8 @@ MAX_ROWS=100000
 MAX_NODES=5000
 log=logging.getLogger('meshcore')
 
+# Gerätezeit einordnen: fehlende Uhr und bekannte Ersatzuhr erkennen.
+# Eine plausible Zeit wird nur als ungeprüft bezeichnet, nicht als synchronisiert.
 def device_time_status(packet):
     """Detect the receiver's unset RTC; other timestamps remain unverified."""
     stamp=packet.get('device_ts')
@@ -41,10 +58,16 @@ def device_time_status(packet):
     return 'unverified'
 
 class Board:
+    # Arbeitsstand öffnen: Tabellen, eigene Station und letzte Sequenz laden.
+    # Dadurch bleibt das Paketarchiv bei einem Dienstneustart erhalten.
     def __init__(self):
         DB_PATH.parent.mkdir(parents=True,exist_ok=True)
         self.db=sqlite3.connect(DB_PATH)
         self.db.row_factory=sqlite3.Row
+        # Tabellen als Ablagefächer: packets = einzelne Funkereignisse,
+        # nodes = gelernte Stationsinfos, meta = interner Verwaltungsstand,
+        # observed_hashes = im eigenen Empfang beobachtete Wegkürzel.
+        # (boot, seq) verhindert, dass dieselbe Gerätezeile doppelt gespeichert wird.
         self.db.executescript('''PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
         PRAGMA journal_size_limit=8388608;
         CREATE TABLE IF NOT EXISTS packets(id INTEGER PRIMARY KEY AUTOINCREMENT, received REAL NOT NULL,boot INTEGER NOT NULL,seq INTEGER NOT NULL,direction TEXT NOT NULL,kind INTEGER NOT NULL,hash TEXT NOT NULL,data TEXT NOT NULL,UNIQUE(boot,seq));
@@ -83,6 +106,8 @@ class Board:
         self.references=reference.ReferenceCatalog(DB_PATH.parent)
         self.catalog=self.references.merged()
         self.rebuild_node_index()
+    # Funkwissen und externe Referenzen zusammenführen.
+    # Ein Nachschlageverzeichnis für 1–3 Byte kurze Schlüssel spart wiederholte Vollsuchen.
     def rebuild_node_index(self):
         self.activity_cache.clear()
         self.route_nodes=dict(self.catalog)
@@ -101,6 +126,8 @@ class Board:
                 # and a known hash whose candidates are all outside the radius.
                 candidates=self.node_index.setdefault(key[:length],[])
                 if eligible:candidates.append(node)
+    # Nur Stationen mit Empfangsbezug im gewählten Zeitraum anzeigen;
+    # die eigene Station bleibt sichtbar. Ein reiner Katalogeintrag reicht nicht.
     def visible_nodes(self,period='hour',route_observations=None):
         duration={'hour':3600,'day':86400,'week':604800,'all':604800}.get(period,3600)
         cutoff=time.time()-duration
@@ -118,6 +145,8 @@ class Board:
         for key,seen in (route_observations or {}).items():
             if seen>=cutoff and key not in evidence:evidence[key]={'kind':'rx_hop','last_seen':seen}
         return [dict(self.route_nodes[k],observation=evidence[k]) for k in sorted(evidence) if k in self.route_nodes and not outside_map_radius(self.route_nodes[k],self.route_nodes[NODE_ID])]
+    # Merken, welche Wegkürzel tatsächlich in eigenen RX-Paketen vorkamen.
+    # Das Kürzel selbst ist noch keine eindeutige Stationsidentität.
     def remember_path(self,path,now):
         changed=False
         for prefix in set(path):
@@ -126,6 +155,8 @@ class Board:
             self.observed[prefix]=now
             self.db.execute('INSERT OR REPLACE INTO observed_hashes VALUES(?,?)',(prefix,now))
         return changed
+    # Unter den letzten Paketen zählen, welche RX-Wegkürzel zugeordnet
+    # werden können und welche fehlen oder mehrdeutig bleiben.
     def coverage(self,rows):
         counts=Counter();resolved=ambiguous=total=0
         for row in rows:
@@ -139,6 +170,8 @@ class Board:
                 elif hop['state']=='ambiguous':ambiguous+=1
                 else:counts[hop['hash']]+=1
         return {'total':total,'resolved':resolved,'ambiguous':ambiguous,'missing':[{'hash':h,'count':n} for h,n in counts.most_common(12)]}
+    # Im Hintergrund nach fälligen Katalogaktualisierungen sehen.
+    # Diese Aufgabe ergänzt Stationswissen, nicht den eigenen Funkverkehr.
     async def reference_loop(self):
         while True:
             if await self.references.refresh():
@@ -147,6 +180,8 @@ class Board:
                 log.info('Knotenkatalog: %d Referenzen; Quellen %s',len(self.catalog),self.references.status())
             self.publish('status',self.status())
             await asyncio.sleep(60)
+    # Die gespeicherten RX-Pakete des Zeitraums auswerten. Kleine Portionen
+    # lassen zwischendurch andere Anfragen zu; Ergebnisse gelten 30 Sekunden als Cache.
     async def activity(self,period):
         if period not in ('hour','day','week','all'):period='hour'
         async with self.activity_lock:
@@ -165,6 +200,8 @@ class Board:
             output=result.finish(period,now)
             if nodes is self.route_nodes:self.activity_cache[period]=output
             return output
+    # Ein neues Ereignis an die wartenden Browser verteilen.
+    # Ein zu langsamer Browser erhält eine Aufforderung zum erneuten Laden des Zustands.
     def publish(self,kind,data):
         for q in list(self.listeners):
             if q.full():
@@ -172,15 +209,22 @@ class Board:
                 while not q.empty(): q.get_nowait()
                 q.put_nowait(('resync',{}))
             else: q.put_nowait((kind,data))
+    # Momentaufnahme für die Statusanzeige: verbunden reicht nicht allein;
+    # auch das letzte Lebenszeichen muss weniger als 20 Sekunden alt sein.
     def status(self):
         now=time.time();healthy=self.connected and self.last_heartbeat>now-20
         return {'connected':self.connected,'healthy':healthy,'host':RAK_HOST,'port':RAK_PORT,'last_heartbeat':self.last_heartbeat or None,'last_packet':self.last_packet or None,'error':self.error,'heartbeat':self.heartbeat,'sequence_gaps':self.gaps,'duplicates':self.duplicates,'invalid_frames':self.invalid,'retention_days':RETENTION_DAYS,'max_rows':MAX_ROWS,'server_time':now,'radio':self.radio.status(),'reference':{'name':'MeshCore → DM0MAX','url':reference.OFFICIAL_URL,'count':len(self.catalog),'sources':self.references.status()}}
+    # Ein gespeichertes Paket für die Anzeige aufbereiten. Die Route wird
+    # mit dem heutigen Knotenwissen neu berechnet, auch bei älteren Archivpaketen.
     def decorate(self,row,raw=False):
         p=json.loads(row['data']);p['id']=row['id'];p['received_at']=row['received'];p['direction']=row['direction']
         p['device_time_status']=device_time_status(p)
         p['route_info']=resolve_route(p,self.route_nodes,NODE_ID,row['direction'],self.node_index)
         if not raw: p.pop('raw',None)
         return p
+    # Eine Zeile vom Gerät prüfen: erst passender Heartbeat, dann Pakete.
+    # Gültige Pakete speichern, doppelte Sequenzen überspringen, Lücken zählen
+    # und neue Knoteninfos sowie Browseranzeigen aktualisieren.
     def receive(self,obj):
         now=time.time()
         if not isinstance(obj,dict) or obj.get('v')!=1: raise ValueError('Unbekanntes Streamformat')
@@ -232,6 +276,8 @@ class Board:
         self.db.commit()
         if nodes_changed:self.publish('nodes',self.visible_nodes())
         self.publish('packet',self.decorate({'data':json.dumps(p),'id':cursor.lastrowid,'received':now,'direction':obj['dir']}))
+    # Alle fünf Minuten Alter und Anzahl der Archivpakete begrenzen.
+    # Damit wachsen Datenbank und zwischengespeicherte Wegkürzel nicht unbegrenzt.
     def cleanup(self):
         now=time.time()
         if now-self.last_cleanup<300:return
@@ -243,6 +289,8 @@ class Board:
         self.db.execute('DELETE FROM observed_hashes')
         self.db.executemany('INSERT INTO observed_hashes VALUES(?,?)',self.observed.items())
         self.db.commit();self.db.execute('PRAGMA wal_checkpoint(PASSIVE)')
+    # Die Netzwerkverbindung zum RAK lesen. Bei fehlenden Lebenszeichen
+    # oder Verbindungsfehlern schließen und nach drei Sekunden erneut verbinden.
     async def collector(self):
         while True:
             writer=None
@@ -270,6 +318,7 @@ class Board:
                     with contextlib.suppress(Exception):await asyncio.wait_for(writer.wait_closed(),2)
             await asyncio.sleep(3)
 
+# Startzustand für die Webseite: Status, Knoten, jüngste Pakete und Zähler.
 async def state(request):
     b=request.app['board'];b.cleanup();now=time.time()
     rows=b.db.execute('SELECT * FROM packets ORDER BY id DESC LIMIT 60').fetchall()
@@ -277,10 +326,15 @@ async def state(request):
     total=b.db.execute('SELECT COUNT(*) FROM packets').fetchone()[0]
     activity=await b.activity(request.query.get('period','hour'))
     return web.json_response({'status':b.status(),'receiver':b.nodes[NODE_ID],'nodes':b.visible_nodes(request.query.get('period','hour'),activity['observed_nodes']),'packets':[b.decorate(r) for r in rows],'counts_hour':counts,'stored':total,'coverage':b.coverage(rows),'neighbors':activity['neighbors']})
+# Die berechneten Heatmap- und Nachbarwerte als Datensammlung ausgeben.
 async def activity_api(request):
     return web.json_response(await request.app['board'].activity(request.query.get('period','hour')))
+# Die HTML-Seite für die Empfangsqualität ausliefern.
 async def quality_page(request):return web.FileResponse(ROOT/'static/quality.html')
+# Die HTML-Seite für die Häufigkeitskarte ausliefern.
 async def heatmap_page(request):return web.FileResponse(ROOT/'static/heatmap.html')
+# Die Paketliste nach Zeitraum und Richtung filtern; maximal 300 pro Abruf.
+# SQL-Platzhalter halten eingegebene Werte vom Datenbankbefehl getrennt.
 async def packets(request):
     b=request.app['board'];period=request.query.get('period','hour');duration={'hour':3600,'day':86400,'week':604800,'all':None}.get(period,3600)
     try:limit=min(max(int(request.query.get('limit','100')),1),300)
@@ -292,12 +346,16 @@ async def packets(request):
     query='SELECT * FROM packets'+(' WHERE '+' AND '.join(clauses) if clauses else '')+' ORDER BY id DESC LIMIT ?'
     rows=b.db.execute(query,args+[limit]).fetchall()
     return web.json_response({'packets':[b.decorate(r) for r in rows]})
+# Ein einzelnes Archivpaket inklusive Rohdaten liefern, z. B. Paket #6432.
 async def detail(request):
     try:pid=int(request.match_info['id'])
     except ValueError:raise web.HTTPNotFound()
     b=request.app['board'];row=b.db.execute('SELECT * FROM packets WHERE id=?',(pid,)).fetchone()
     if not row:raise web.HTTPNotFound()
     return web.json_response(b.decorate(row,True))
+# SSE = eine offen gehaltene Webverbindung für laufende Ereignisse.
+# Je Browser gibt es eine begrenzte Warteschlange; langsame Verbindungen
+# dürfen weder die Aufzeichnung noch andere Browser dauerhaft blockieren.
 async def events(request):
     b=request.app['board']
     if len(b.listeners)>=50:raise web.HTTPServiceUnavailable(text='Zu viele Liveverbindungen')
@@ -312,7 +370,10 @@ async def events(request):
     except (ConnectionError,asyncio.TimeoutError,asyncio.CancelledError):pass
     finally:b.listeners.discard(q)
     return response
+# Die HTML-Grundseite ausliefern; JavaScript lädt anschließend ihre Daten.
 async def index(request):return web.FileResponse(ROOT/'static/index.html')
+# Beim Start Collector und Katalogabruf starten; beim Beenden beide
+# Aufgaben stoppen und die Datenbankverbindung schließen.
 async def lifecycle(app):
     app['board']=Board();task=asyncio.create_task(app['board'].collector());ref_task=asyncio.create_task(app['board'].reference_loop())
     yield
@@ -321,6 +382,8 @@ async def lifecycle(app):
     with contextlib.suppress(asyncio.CancelledError):await ref_task
     app['board'].db.close()
 
+# Webadressen mit den passenden Lesefunktionen verbinden.
+# Der Dienst lauscht lokal; Apache stellt ihn unter /meshcore/ bereit.
 def create_app():
     app=web.Application(client_max_size=1024)
     app.cleanup_ctx.append(lifecycle)
