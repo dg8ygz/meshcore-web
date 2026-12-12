@@ -7,7 +7,7 @@ Python/aiohttp, SQLite und Leaflet; kein Frontend-Build nötig.
 ## Funktionen
 
 - RX/TX-Paketliste, Rohpakete im Detail und Zeitfilter Stunde/Tag/Woche/komplett.
-- Prüfung signierter Knoteninfos; verschlüsselte Nachrichten bleiben verschlüsselt.
+- Prüfung signierter Knoteninfos; private oder unbekannte Kanäle bleiben verschlüsselt.
 - Metadaten: eigene Funkdaten, danach MeshCore-Katalog, danach DM0MAX als Ergänzung.
   Fremde Paketstreams werden nicht in die eigene Historie importiert.
 - Kartenradius 1.000 km. Für mehrdeutige 1–3-Byte-Hops verwendet die Livekarte
@@ -192,3 +192,17 @@ PLAYWRIGHT_MODULE=/pfad/zu/node_modules/playwright python tests/run_persistent_h
 Für den Browsertest müssen Node.js, Playwright samt Chromium und die Python-
 Abhängigkeiten installiert sein. `TEST_SCREENSHOT_DIR` speichert optionale Bilder.
 Der Wrapper beendet seinen Testserver und entfernt seine temporäre Datenbank.
+
+## Gruppennachrichten
+
+`/groups` zeigt ausschließlich eigene Gruppenpakete (Typ 5), zusammengefasst
+nach Paketkennung. Zeit-/Richtungsfilter, RX-/TX-Kopien, Funkwerte, Paketdetails
+und begrenztes Nachladen sind verfügbar. Die Kanalkennung ist nur ein Byte und
+kein eindeutiger Kanalname. Public wird mit dem dokumentierten öffentlichen
+Standardschlüssel gelesen; Kanal-Hash, MAC und Textformat werden geprüft.
+Absendernamen und Senderzeit sind ungeprüfte Angaben im Nachrichtentext.
+Optional: `MESHCORE_PUBLIC_CHANNELS=#test,#regional` in der lokalen Environment-
+Datei aktiviert ausdrücklich bekannte öffentliche Hashtag-Kanäle (max. 32).
+Es gibt keinen Import privater Kanalschlüssel und keine Sendefunktion.
+Entschlüsselte Texte werden beim Abruf berechnet, nicht zusätzlich gespeichert.
+Protokoll: https://github.com/meshcore-dev/MeshCore/blob/main/docs/companion_protocol.md

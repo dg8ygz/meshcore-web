@@ -27,6 +27,7 @@ from collections import Counter, OrderedDict
 import secrets
 from hop_preferences import Preferences, Captchas, infer_route
 import reference
+from groups import groups_api
 from activity import Activity
 from radio_stats import RadioStats
 from pathlib import Path
@@ -80,6 +81,7 @@ class Board:
         CREATE TABLE IF NOT EXISTS packets(id INTEGER PRIMARY KEY AUTOINCREMENT, received REAL NOT NULL,boot INTEGER NOT NULL,seq INTEGER NOT NULL,direction TEXT NOT NULL,kind INTEGER NOT NULL,hash TEXT NOT NULL,data TEXT NOT NULL,UNIQUE(boot,seq));
         CREATE INDEX IF NOT EXISTS packets_time ON packets(received);
         CREATE INDEX IF NOT EXISTS packets_hash ON packets(hash);
+        CREATE INDEX IF NOT EXISTS packets_group ON packets(kind,received,hash);
         CREATE TABLE IF NOT EXISTS nodes(id TEXT PRIMARY KEY,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS observed_hashes(hash TEXT PRIMARY KEY,last_seen REAL NOT NULL);''')
@@ -350,6 +352,7 @@ async def activity_api(request):
 async def quality_page(request):return web.FileResponse(ROOT/'static/quality.html')
 # Die HTML-Seite für die Häufigkeitskarte ausliefern.
 async def heatmap_page(request):return web.FileResponse(ROOT/'static/heatmap.html')
+async def groups_page(request):return web.FileResponse(ROOT/'static/groups.html')
 # Die Paketliste nach Zeitraum und Richtung filtern; maximal 300 pro Abruf.
 # SQL-Platzhalter halten eingegebene Werte vom Datenbankbefehl getrennt.
 async def packets(request):
@@ -455,6 +458,8 @@ def create_app():
     app['captchas']=Captchas()
     app.cleanup_ctx.append(lifecycle)
     app.router.add_get('/',index)
+    app.router.add_get('/groups',groups_page)
+    app.router.add_get('/api/groups',groups_api)
     app.router.add_get('/api/hop-captcha',hop_captcha)
     app.router.add_get('/api/hop-captcha/{id}.svg',hop_captcha_image)
     app.router.add_post('/api/hop-preferences',save_hop_preference)
