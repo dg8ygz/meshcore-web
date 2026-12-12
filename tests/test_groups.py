@@ -64,3 +64,25 @@ class GroupApiTests(unittest.IsolatedAsyncioTestCase):
         r=await self.client.get('/api/groups?period=hour');self.assertEqual((await r.json())['messages'],[])
         for query in ('limit=0','limit=101','before=99999999999999999999','snapshot=-1','period=oops','direction=oops'):
             r=await self.client.get('/api/groups?'+query);self.assertEqual(r.status,400)
+
+    async def test_encrypted_hidden_before_pagination_and_totals(self):
+        data=json.dumps({'raw':packet(key=b'x'*16),'path':[]})
+        self.db.executemany('INSERT INTO packets VALUES (?,?,?,?,?,?)',
+            [(5,'encrypted-a',5,1005,'rx',data),(6,'encrypted-b',5,1006,'rx',data)])
+        r=await self.client.get('/api/groups?period=all&limit=1');page=await r.json()
+        self.assertFalse(page['show_encrypted'])
+        self.assertEqual(page['messages'][0]['hash'],'b')
+        self.assertEqual(page['total_messages'],2);self.assertEqual(page['total_copies'],3)
+        r=await self.client.get('/api/groups?period=all&limit=1&snapshot=6&before='+str(page['next_before']))
+        page=await r.json();self.assertEqual(page['messages'][0]['hash'],'a');self.assertIsNone(page['next_before'])
+        r=await self.client.get('/api/groups?period=all&show_encrypted=1');page=await r.json()
+        self.assertTrue(page['show_encrypted']);self.assertEqual(page['total_messages'],4)
+        self.assertEqual(page['total_copies'],5)
+        self.assertEqual(sum(m['status']=='encrypted' for m in page['messages']),2)
+        r=await self.client.get('/api/groups?show_encrypted=maybe');self.assertEqual(r.status,400)
+
+    async def test_encrypted_only_gives_empty_readable_page(self):
+        self.db.execute('UPDATE packets SET data=?',(json.dumps({'raw':packet(key=b'x'*16)}),))
+        r=await self.client.get('/api/groups?period=all');page=await r.json()
+        self.assertEqual(page['messages'],[]);self.assertEqual(page['total_messages'],0)
+        self.assertEqual(page['total_copies'],0);self.assertIsNone(page['next_before'])

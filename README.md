@@ -206,3 +206,7 @@ Datei aktiviert ausdrücklich bekannte öffentliche Hashtag-Kanäle (max. 32).
 Es gibt keinen Import privater Kanalschlüssel und keine Sendefunktion.
 Entschlüsselte Texte werden beim Abruf berechnet, nicht zusätzlich gespeichert.
 Protokoll: https://github.com/meshcore-dev/MeshCore/blob/main/docs/companion_protocol.md
+
+Auf der Gruppenseite sind verschlüsselte/nicht lesbare Nachrichten standardmäßig
+ausgeblendet. „Verschlüsselte Nachrichten anzeigen“ blendet sie ein; Filter,
+Zähler und Nachladen arbeiten auf derselben Auswahl (`show_encrypted=0|1`).

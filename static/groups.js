@@ -5,7 +5,7 @@ const date=t=>new Date(t*1000).toLocaleString('de-DE');
 let rows=[],snapshot=null,before=null,generation=0,paused=false,paged=false,pending=false,timer=null,loading=false;
 async function api(path){const r=await fetch('api/'+path,{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);return r.json();}
 function status(healthy){$('status').className='status '+(healthy?'':'waiting');$('status').textContent=healthy?'Live verbunden':'Stream unterbrochen';}
-function render(){const feed=$('messages');feed.replaceChildren();if(!rows.length)feed.append(el('div','empty','Keine Gruppennachrichten in diesem Zeitraum.'));
+function render(){const feed=$('messages');feed.replaceChildren();if(!rows.length)feed.append(el('div','empty',$('showencrypted').checked?'Keine Gruppennachrichten in diesem Zeitraum.':'Keine lesbaren Gruppennachrichten in diesem Zeitraum. Verschlüsselte Nachrichten sind ausgeblendet.'));
  for(const m of rows){const card=el('article','group-card'),top=el('div','group-top');top.append(el('strong','',m.channel||'Kanal-Hash '+(m.channel_hash||'unbekannt')),el('time','',date(m.last_seen)));card.append(top);
  if(m.sender)card.append(el('h2','group-sender',m.sender));
  card.append(el('p','group-text'+(m.status==='decoded'?'':' group-encrypted'),m.status==='decoded'?m.text:m.status==='invalid'?'Gruppenpaket nicht lesbar.':'Verschlüsselt – kein passender öffentlicher Kanal bekannt.'));
@@ -13,7 +13,7 @@ function render(){const feed=$('messages');feed.replaceChildren();if(!rows.lengt
  const button=el('button','textbutton','Paket #'+m.last_id+' ansehen');button.onclick=()=>showDetail(m);bottom.append(facts,button);card.append(bottom);feed.append(card);}
  $('more').hidden=!before;}
 async function load(more=false){if(more&&(!before||loading))return;const token=++generation;loading=true;$('more').disabled=true;
- const q=new URLSearchParams({period:$('period').value,direction:$('direction').value,limit:'50'});if(more){q.set('before',before);q.set('snapshot',snapshot);}
+ const q=new URLSearchParams({period:$('period').value,direction:$('direction').value,limit:'50',show_encrypted:$('showencrypted').checked?'1':'0'});if(more){q.set('before',before);q.set('snapshot',snapshot);}
  try{const data=await api('groups?'+q);if(token!==generation)return;rows=more?[...rows,...data.messages]:data.messages;before=data.next_before;snapshot=data.snapshot;paged=more;pending=false;$('refresh').textContent='Aktualisieren';$('summary').textContent=nf.format(data.total_messages)+' Nachrichten · '+nf.format(data.total_copies)+' Paketkopien';$('channels').textContent='Lesbare öffentliche Kanäle: '+data.public_channels.join(', ');$('error').hidden=true;status(data.healthy);render();}
  catch(e){if(token===generation){$('error').textContent='Abruf fehlgeschlagen: '+e.message+' · Erneut aktualisieren.';$('error').hidden=false;}}
  finally{if(token===generation){loading=false;$('more').disabled=false;}}}
@@ -24,6 +24,7 @@ async function showDetail(m){$('detailtitle').textContent='Paket #'+m.last_id;$(
  $('detailbody').append(dl,el('h3','','Pfad der letzten Kopie'),el('p','',path||'Direktroute · Weg nicht beobachtbar'),el('p','',p.route_info?.note||''),el('h3','','Rohpaket'),el('pre','',p.raw));}
  catch(e){$('detailbody').append(el('p','','Details nicht verfügbar: '+e.message));}}
 $('close').onclick=()=>$('detail').close();$('detail').addEventListener('click',e=>{if(e.target===$('detail'))$('detail').close();});
+$('showencrypted').checked=false;$('showencrypted').onchange=()=>load();
 $('period').onchange=()=>load();$('direction').onchange=()=>load();$('more').onclick=()=>load(true);$('refresh').onclick=()=>load();
 $('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'▶ Weiter':'Ⅱ Pause';if(!paused)load();};
 function schedule(){pending=true;if(paused||paged){$('refresh').textContent='Neue Pakete · aktualisieren';return;}if(!timer)timer=setTimeout(()=>{timer=null;if(!paused&&!paged&&!loading)load();},2000);}

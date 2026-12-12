@@ -1,4 +1,5 @@
 """Read-only group-message archive; only known public channels are decoded."""
+import asyncio
 import hashlib
 import hmac
 import json
@@ -65,6 +66,9 @@ async def groups_api(request):
     period=q.get('period','hour');direction=q.get('direction','all')
     if period not in ('hour','day','week','all') or direction not in ('all','rx','tx'):
         raise web.HTTPBadRequest(text='Ungültiger Filter')
+    visibility=q.get('show_encrypted','0')
+    if visibility not in ('0','1'):raise web.HTTPBadRequest(text='Ungültiger Sichtbarkeitsfilter')
+    show_encrypted=visibility=='1'
     limit=positive_int(q,'limit',50,100)
     latest=b.db.execute('SELECT COALESCE(MAX(id),0) FROM packets').fetchone()[0]
     snapshot=positive_int(q,'snapshot',max(1,latest))
@@ -74,18 +78,27 @@ async def groups_api(request):
     if duration:clauses.append('received>=?');args.append(time.time()-duration)
     if direction!='all':clauses.append('direction=?');args.append(direction)
     where=' AND '.join(clauses)
-    rows=b.db.execute('SELECT hash,MAX(id) last_id,MIN(received) first_seen,MAX(received) last_seen,'
+    cursor=b.db.execute('WITH grouped AS (SELECT hash,MAX(id) last_id,MIN(received) first_seen,MAX(received) last_seen,'
         'COUNT(*) copies,SUM(direction="rx") rx,SUM(direction="tx") tx '
-        'FROM packets WHERE '+where+' GROUP BY hash HAVING MAX(id)<? ORDER BY last_id DESC LIMIT ?',
-        args+[before,limit+1]).fetchall()
-    more=len(rows)>limit;messages=[];channels=public_channels()
-    for row in rows[:limit]:
-        row=dict(row);saved=b.db.execute('SELECT data,direction FROM packets WHERE id=?',(row['last_id'],)).fetchone()
-        packet=json.loads(saved['data'])
-        row.update(group_content(packet.get('raw',''),channels))
-        row.update(direction=saved['direction'],rssi=packet.get('rssi'),snr=packet.get('snr'),hops=len(packet.get('path',[])))
-        messages.append(row)
-    totals=b.db.execute('SELECT COUNT(*) copies,COUNT(DISTINCT hash) messages FROM packets WHERE '+where,args).fetchone()
-    return web.json_response({'messages':messages,'total_messages':totals['messages'],'total_copies':totals['copies'],
-        'snapshot':snapshot,'next_before':messages[-1]['last_id'] if more else None,
+        'FROM packets WHERE '+where+' GROUP BY hash) '
+        'SELECT g.*,p.data,p.direction FROM grouped g JOIN packets p ON p.id=g.last_id ORDER BY g.last_id DESC',args)
+    messages=[];channels=public_channels();total_messages=total_copies=0
+    try:
+        while batch:=cursor.fetchmany(200):
+            for saved in batch:
+                row=dict(saved);packet=json.loads(row.pop('data'))
+                content=None
+                if not show_encrypted:
+                    content=group_content(packet.get('raw',''),channels)
+                    if content['status']!='decoded':continue
+                total_messages+=1;total_copies+=row['copies']
+                if row['last_id']>=before or len(messages)>limit:continue
+                row.update(content or group_content(packet.get('raw',''),channels))
+                row.update(rssi=packet.get('rssi'),snr=packet.get('snr'),hops=len(packet.get('path',[])))
+                messages.append(row)
+            await asyncio.sleep(0)
+    finally:cursor.close()
+    more=len(messages)>limit;messages=messages[:limit]
+    return web.json_response({'messages':messages,'total_messages':total_messages,'total_copies':total_copies,
+        'snapshot':snapshot,'next_before':messages[-1]['last_id'] if more else None,'show_encrypted':show_encrypted,
         'public_channels':[name for name,key in channels],'healthy':b.status()['healthy']})
