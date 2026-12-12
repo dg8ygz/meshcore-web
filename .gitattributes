@@ -1,1 +1,4 @@
 static/vendor/* -whitespace
+
+# Unified patches contain a space on blank context lines.
+firmware/rak4631/*.patch whitespace=-blank-at-eol

@@ -28,8 +28,11 @@ Python/aiohttp, SQLite und Leaflet; kein Frontend-Build nötig.
 
 Der Collector erwartet **NDJSON über TCP**, üblicherweise Port 5001. Das ist
 kein MQTT-Client und keine Standard-MeshCore-USB-Companion-Schnittstelle.
-Die eingesetzte Firmware muss diesen Stream bereitstellen. Dieses Repository
-enthält die Webanwendung, keine Geräte-Firmware oder Hardware-Backups.
+Die eingesetzte Firmware muss diesen Stream bereitstellen. Der passende
+RAK4631-/RAK13800-Quellpatch, Bauskript und Anleitung stehen unter
+[firmware/rak4631](firmware/rak4631/README.md). Flashdateien und vollständiger
+Quellstand stehen beim Release `rak-stream2-public1`. Gerätesicherungen und
+private Identitätsschlüssel sind nicht enthalten.
 
 Ein Heartbeat kommt etwa alle fünf Sekunden; `node` ist der öffentliche Schlüssel
 des konfigurierten Empfängers. Alle Zahlen im Beispiel sind Testwerte:
