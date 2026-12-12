@@ -17,3 +17,26 @@
 .packet-map-selection{position:absolute;z-index:650;top:152px;right:16px;max-width:calc(100% - 32px);display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid #f4bd6a;border-radius:8px;background:#10252a;color:#f4bd6a;font-size:12px;box-sizing:border-box}
 .packet-map-selection[hidden]{display:none}
 .packet-hop-label{font-size:10px;opacity:.9}
+
+/* Hop-Leiste: Namen erst nach Auswahl zeigen; Annahmen bleiben orange. */
+.hop-strip{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.hop-strip li{display:flex;align-items:center;gap:8px;min-width:0;max-width:100%}
+.hop-chip{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:#1a2934;color:var(--text);text-align:left}
+.hop-chip[aria-expanded="true"]{border-color:var(--mint)}
+.hop-chip.assumed{border-color:var(--amber);color:var(--amber)}
+.hop-arrow{color:var(--muted)}
+.hop-panel{border:1px solid var(--line);border-radius:8px;padding:12px;margin:12px 0;overflow-wrap:anywhere}
+.hop-panel h4{margin:0}.hop-controls{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.hop-options{border:0;padding:0;margin:14px 0;max-height:260px;overflow:auto;min-width:0}
+.hop-options legend{margin-bottom:8px}.hop-option{display:flex;gap:10px;padding:10px 4px;border-top:1px solid var(--line);cursor:pointer}
+.hop-option input{accent-color:var(--amber);flex-shrink:0}.hop-option span{min-width:0}
+.hop-option strong,.hop-option small{display:block;overflow-wrap:anywhere}.hop-option small{color:var(--muted)}
+.hop-caution{color:var(--amber)}.hop-controls button:disabled{opacity:.45;cursor:default}
+.packet-map-selection{flex-wrap:wrap}.packet-map-selection #packetmaptext{flex:1;min-width:130px}
+@media(max-width:500px){.hop-chip{max-width:220px}#detailbody dl{grid-template-columns:100px minmax(0,1fr)}}
+
+/* Dauerhafte Besucherwahl: Captcha und Speicherrückmeldung im Hop-Detail. */
+.hop-save-form{display:grid;gap:10px;border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
+.hop-save-form label{display:grid;gap:5px}.hop-save-form input{font:inherit;background:#182a36;color:var(--text);padding:9px;border:1px solid #536b7d;border-radius:6px;max-width:230px}
+.captcha-image{max-width:100%;border-radius:6px}.hop-success{color:var(--mint);padding:10px;border:1px solid var(--mint);border-radius:6px}
+.hop-feedback,.hop-scope{margin-top:8px;overflow-wrap:anywhere}.station-dot.assumed{background:var(--amber);border-style:dashed}

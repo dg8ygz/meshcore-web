@@ -11,7 +11,8 @@
 # seinen aktuellen Start, seq die laufende Paketnummer. None bedeutet unbekannt,
 # nicht null gemessen. Ein Knoten ist eine Station, seine id der volle Schlüssel.
 # Ein empfangenes Paket kann weitergeleitet sein: RX beweist keinen Direktkontakt.
-# Die Webseite steuert weder Sender noch Firmware; sie liest und stellt dar.
+# Die Webseite steuert weder Sender noch Firmware. Sie liest Funkdaten und
+# speichert nach Captcha ausschließlich gemeinsame Anzeige-Vermutungen.
 
 import asyncio
 import contextlib
@@ -22,7 +23,9 @@ import os
 import sqlite3
 import time
 import re
-from collections import Counter
+from collections import Counter, OrderedDict
+import secrets
+from hop_preferences import Preferences, Captchas, infer_route
 import reference
 from activity import Activity
 from radio_stats import RadioStats
@@ -35,6 +38,10 @@ DB_PATH=Path(os.environ.get('MESHCORE_DB','/var/lib/meshcore-web/packets.sqlite3
 RAK_HOST=os.environ.get('RAK_HOST','127.0.0.1')
 RAK_PORT=int(os.environ.get('RAK_PORT','5001'))
 NODE_ID=os.environ.get('RAK_NODE_ID','0000000000000000000000000000000000000000000000000000000000000000')
+# Betreiberhinweise sind bevorzugte Vermutungen, keine gesicherten Identitäten.
+DEFAULT_HINTS=json.loads(os.environ.get('HOP_DEFAULT_HINTS','{}'))
+if not isinstance(DEFAULT_HINTS,dict) or any(not re.fullmatch(r'[0-9A-F]{2}',k) or not isinstance(v,str) or not re.fullmatch(k+r'[0-9A-F]{62}',v) for k,v in DEFAULT_HINTS.items()):
+    raise ValueError('Ungültige HOP_DEFAULT_HINTS-Konfiguration')
 RETENTION_DAYS=7
 MAX_ROWS=100000
 MAX_NODES=5000
@@ -76,6 +83,7 @@ class Board:
         CREATE TABLE IF NOT EXISTS nodes(id TEXT PRIMARY KEY,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS observed_hashes(hash TEXT PRIMARY KEY,last_seen REAL NOT NULL);''')
+        self.preferences=Preferences(self.db);self.display_cache=OrderedDict()
         self.nodes={r['id']:json.loads(r['data']) for r in self.db.execute('SELECT * FROM nodes')}
         self.nodes[NODE_ID]={'id':NODE_ID,'name':os.environ.get('RAK_NODE_NAME','Mein MeshCore'),'lat':float(os.environ.get('RAK_LAT','52')),'lon':float(os.environ.get('RAK_LON','8')),'role':2,'verified':True,'source':'local','last_seen':time.time()}
         self.listeners=set(); self.connected=False; self.last_frame=0; self.last_heartbeat=0; self.last_packet=0
@@ -109,7 +117,7 @@ class Board:
     # Funkwissen und externe Referenzen zusammenführen.
     # Ein Nachschlageverzeichnis für 1–3 Byte kurze Schlüssel spart wiederholte Vollsuchen.
     def rebuild_node_index(self):
-        self.activity_cache.clear()
+        self.activity_cache.clear();self.display_cache.clear()
         self.route_nodes=dict(self.catalog)
         for key,node in self.nodes.items():
             merged=dict(node);merged['position_source']=node.get('source','radio')
@@ -220,6 +228,15 @@ class Board:
         p=json.loads(row['data']);p['id']=row['id'];p['received_at']=row['received'];p['direction']=row['direction']
         p['device_time_status']=device_time_status(p)
         p['route_info']=resolve_route(p,self.route_nodes,NODE_ID,row['direction'],self.node_index)
+        # Anzeige-Vermutungen separat halten: Heatmap/SNR und gespeicherte
+        # Funkpakete verwenden weiterhin die ursprüngliche Zuordnung.
+        cache_key=(p.get('route'),p.get('origin'),tuple(p.get('path',[])),p['direction'])
+        display=self.display_cache.get(cache_key)
+        if display is None:
+            display=infer_route(p['route_info'],self.route_nodes,NODE_ID,self.node_index,self.preferences,DEFAULT_HINTS)
+            self.display_cache[cache_key]=display
+            if len(self.display_cache)>256:self.display_cache.popitem(last=False)
+        p['display_route']=display if raw else dict(display,hops=[{k:v for k,v in h.items() if k!='nearby_candidates'} for h in display['hops']])
         if not raw: p.pop('raw',None)
         return p
     # Eine Zeile vom Gerät prüfen: erst passender Heartbeat, dann Pakete.
@@ -348,11 +365,60 @@ async def packets(request):
     return web.json_response({'packets':[b.decorate(r) for r in rows]})
 # Ein einzelnes Archivpaket inklusive Rohdaten liefern, z. B. Paket #6432.
 async def detail(request):
-    try:pid=int(request.match_info['id'])
-    except ValueError:raise web.HTTPNotFound()
+    # SQLite speichert IDs als vorzeichenbehaftete 64-Bit-Zahl. Zu große oder
+    # anders formatierte Angaben vorher ablehnen: sonst entsteht ein Serverfehler.
+    raw_id=request.match_info['id']
+    if not re.fullmatch(r'[1-9][0-9]{0,18}',raw_id):raise web.HTTPNotFound()
+    pid=int(raw_id)
+    if pid>9223372036854775807:raise web.HTTPNotFound()
     b=request.app['board'];row=b.db.execute('SELECT * FROM packets WHERE id=?',(pid,)).fetchone()
     if not row:raise web.HTTPNotFound()
     return web.json_response(b.decorate(row,True))
+
+# Captcha und Speichern sind bewusst öffentlich bedienbar. JSON plus eigener
+# Request-Header und SameSite-Cookie verhindern einfache fremde Formular-POSTs.
+# Eine erfolgreiche Eingabe ist keine persönliche Identitätsbestätigung.
+async def hop_captcha(request):
+    session=request.cookies.get('meshcore-edit-session','')
+    if not re.fullmatch(r'[A-Za-z0-9_-]{32}',session):session=secrets.token_urlsafe(24)
+    try:key=request.app['captchas'].issue(session)
+    except ValueError as exc:raise web.HTTPTooManyRequests(text=str(exc))
+    response=web.json_response({'id':key,'image':'api/hop-captcha/'+key+'.svg','expires_seconds':180},headers={'Cache-Control':'no-store'})
+    response.set_cookie('meshcore-edit-session',session,httponly=True,samesite='Strict',secure=request.headers.get('X-Forwarded-Proto')=='https',max_age=3600,path='/meshcore/')
+    return response
+
+async def hop_captcha_image(request):
+    image=request.app['captchas'].image(request.match_info['id'],request.cookies.get('meshcore-edit-session',''))
+    if image is None:raise web.HTTPNotFound()
+    return web.Response(text=image,content_type='image/svg+xml',headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
+
+async def save_hop_preference(request):
+    if request.content_type!='application/json' or request.headers.get('X-MeshCore-Edit')!='1':
+        raise web.HTTPForbidden(text='Nur direkte Änderungen aus der Karte sind erlaubt.')
+    try:data=await request.json()
+    except (ValueError,TypeError):raise web.HTTPBadRequest(text='Ungültige Eingabe')
+    if not isinstance(data,dict):raise web.HTTPBadRequest(text='Ungültige Eingabe')
+    packet_id=data.get('packet_id');hop_index=data.get('hop_index');revision=data.get('revision');node_id=data.get('node_id')
+    if (type(packet_id) is not int or not 1<=packet_id<=9223372036854775807 or type(hop_index) is not int or not 0<=hop_index<256
+            or type(revision) is not int or revision<0 or (node_id is not None and (not isinstance(node_id,str) or not re.fullmatch(r'[0-9A-F]{64}',node_id)))):
+        raise web.HTTPBadRequest(text='Ungültige Zuordnung')
+    key=data.get('captcha_id');answer=data.get('captcha_answer')
+    if not isinstance(key,str) or len(key)>64 or not isinstance(answer,str) or len(answer)>16:
+        raise web.HTTPBadRequest(text='Captcha fehlt')
+    if not request.app['captchas'].consume(key,answer.strip(),request.cookies.get('meshcore-edit-session','')):
+        raise web.HTTPForbidden(text='Captcha falsch oder abgelaufen. Bitte neues Captcha laden.')
+    b=request.app['board'];row=b.db.execute('SELECT * FROM packets WHERE id=?',(packet_id,)).fetchone()
+    if not row:raise web.HTTPNotFound(text='Paket nicht mehr im Archiv')
+    route=b.decorate(row,True)['display_route'];hops=route['hops']
+    if hop_index>=len(hops) or not hops[hop_index].get('editable'):raise web.HTTPBadRequest(text='Dieser Hop kann nicht geändert werden')
+    hop=hops[hop_index]
+    if node_id is not None and node_id not in {n['id'] for n in hop.get('nearby_candidates',[])}:
+        raise web.HTTPBadRequest(text='Station passt nicht zu Kürzel und Bereich')
+    try:b.preferences.save(hop,node_id,packet_id,revision)
+    except ValueError as exc:raise web.HTTPConflict(text=str(exc))
+    b.display_cache.clear();b.publish('route_preferences',{'revision':b.preferences.revision})
+    return web.json_response({'saved':True,'revision':b.preferences.revision,'scope':hop['hash']+' bei '+hop['preference_anchor']['name']},headers={'Cache-Control':'no-store'})
+
 # SSE = eine offen gehaltene Webverbindung für laufende Ereignisse.
 # Je Browser gibt es eine begrenzte Warteschlange; langsame Verbindungen
 # dürfen weder die Aufzeichnung noch andere Browser dauerhaft blockieren.
@@ -386,8 +452,12 @@ async def lifecycle(app):
 # Der Dienst lauscht lokal; Apache stellt ihn unter /meshcore/ bereit.
 def create_app():
     app=web.Application(client_max_size=1024)
+    app['captchas']=Captchas()
     app.cleanup_ctx.append(lifecycle)
     app.router.add_get('/',index)
+    app.router.add_get('/api/hop-captcha',hop_captcha)
+    app.router.add_get('/api/hop-captcha/{id}.svg',hop_captcha_image)
+    app.router.add_post('/api/hop-preferences',save_hop_preference)
     app.router.add_get('/quality',quality_page);app.router.add_get('/heatmap',heatmap_page);app.router.add_get('/api/activity',activity_api)
     app.router.add_get('/api/state',state);app.router.add_get('/api/packets',packets);app.router.add_get('/api/packet/{id}',detail);app.router.add_get('/api/events',events)
     app.router.add_static('/static/',ROOT/'static',show_index=False)

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101a23"><title>Empfänger · MeshCore Live</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23101a23'/%3E%3Cpath d='M18 3 8 18h8l-2 11 11-16h-9z' fill='%2368e2c3'/%3E%3C/svg%3E"><link rel="stylesheet" href="static/vendor/leaflet.css"><link rel="stylesheet" href="static/style.css"></head>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101a23"><title>Empfänger · MeshCore Live</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23101a23'/%3E%3Cpath d='M18 3 8 18h8l-2 11 11-16h-9z' fill='%2368e2c3'/%3E%3C/svg%3E"><link rel="stylesheet" href="static/vendor/leaflet.css"><link rel="stylesheet" href="static/style.css?v=20261213-hops4"></head>
 <body>
 <header><a class="brand" href="./" aria-label="Empfänger MeshCore Startseite"><span class="brand-icon">ϟ</span><span><b>Empfänger<span class="brand-slash"> / </span>MESHCORE</b><small>FUNKNETZ · LOKALES FUNKNETZ</small></span></a><div class="head-right"><nav class="view-tabs" aria-label="Kartenansicht"><a class="selected" href="./">Live</a><a href="heatmap">Heatmap</a><a href="quality">SNR</a></nav><span id="status" class="status waiting"><i></i><span>Verbinde …</span></span><span class="clock" id="clock">--:--:--</span></div></header>
 <main>
@@ -15,10 +15,10 @@
 <div id="packetmap" class="packet-map-selection" hidden><span id="packetmaptext"></span><button id="clearpackethops" class="iconbutton" type="button" aria-label="Paket-Hops ausblenden">✕</button></div>
 <div id="offline" class="notice" hidden>Der Paketstream ist unterbrochen. Die letzte Historie bleibt sichtbar.</div>
 <button id="maphint" class="maphint" type="button" title="Zuordnung und fehlende Knotendaten anzeigen">Pfadzuordnung wird geladen …</button>
-<div class="map-bottom"><span><i class="dot mint"></i>Empfang</span><span><i class="dot amber"></i>Aussendung</span><span><i class="dash"></i>Rekonstruierter Pfad</span><button id="motion" class="textbutton">Animation an</button></div>
+<div class="map-bottom"><span><i class="dot mint"></i>Empfang</span><span><i class="dot amber"></i>Aussendung</span><span><i class="dash"></i>≈ Vermuteter Pfad</span><button id="motion" class="textbutton">Animation an</button></div>
 <div class="health"><span id="heartbeat">Heartbeat: —</span><span id="loss">Pufferverluste: —</span></div>
 </section>
 </main>
 <dialog id="detail"><div class="dialog-header"><h2 id="detailtitle">Paketdetails</h2><button id="close" class="iconbutton" aria-label="Schließen">✕</button></div><div id="detailbody"></div></dialog>
-<script src="static/vendor/leaflet.js"></script><script src="static/app.js"></script>
+<script src="static/vendor/leaflet.js"></script><script src="static/app.js?v=20261213-hops4"></script>
 </body></html>

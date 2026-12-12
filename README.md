@@ -10,11 +10,12 @@ Python/aiohttp, SQLite und Leaflet; kein Frontend-Build nötig.
 - Prüfung signierter Knoteninfos; verschlüsselte Nachrichten bleiben verschlüsselt.
 - Metadaten: eigene Funkdaten, danach MeshCore-Katalog, danach DM0MAX als Ergänzung.
   Fremde Paketstreams werden nicht in die eigene Historie importiert.
-- Kartenradius 1.000 km. Mehrdeutige 1-Byte-Hops: mögliche Stationen bis 300 km
-  vom direkt benachbarten zugeordneten Hop, vorwärts oder rückwärts geprüft.
-  Alle passenden Kandidaten stehen im Detail. Nur ein verbleibender räumlicher
-  Kandidat wird mit ≈ zugeordnet; mehrere bleiben offen. Fehlende Positionen und
-  unbekannte Zwischenstationen werden nicht durch erfundene Strecken ersetzt.
+- Kartenradius 1.000 km. Für mehrdeutige 1–3-Byte-Hops verwendet die Livekarte
+  gekennzeichnete räumliche Vermutungen: bis 300 km zum direkt zugeordneten
+  Nachbarn, ersatzweise bis 200 km zum letzten vorher bekannten Hop.
+  Besucher können Kandidaten nach Captcha dauerhaft für denselben Kontext wählen.
+  Diese Annahmen bleiben von Heatmap, SNR und ursprünglicher Pfadstatistik getrennt.
+  Fehlende Positionen und unbekannte Zwischenstationen bleiben Lücken.
 - RX folgt dem aufgezeichneten Pfad. TX bewegt sich vom Empfänger aus rückwärts
   entlang des zusammenhängenden bekannten Pfadendes als Sendeeffekt; das beweist
   keinen Empfang bei anderen Stationen.
@@ -105,8 +106,86 @@ Lokale Konfigurationen, Identitätsschlüssel, Backups, Datenbanken und Testausg
 sind nicht Bestandteil dieses Repositorys. Leaflet liegt mit seiner Lizenz unter
 `static/vendor/`. Kartenkacheln kommen direkt von OpenStreetMap.
 
-Die Paketdetails bieten „Hops auf Karte anzeigen“: zugeordnete Hops und alle
-räumlich passenden Kandidaten erscheinen für das ausgewählte Paket auf der
-Livekarte. Orange markiert mögliche Stationen; ein Klick zeigt Name, Hash und
-Kennung. Mehrdeutige Kandidaten bekommen keine erfundenen Verbindungslinien.
-Die Auswahl lässt sich mit ✕ ausblenden; ein Zeitraumwechsel entfernt sie ebenfalls.
+Die Paketdetails bieten getrennt den vermuteten Verlauf und die Kandidatenkarte
+für ein ausgewähltes Hop-Kürzel. Orange markiert Annahmen; ein Klick zeigt Name
+und volle Kennung. Linien verbinden nur unmittelbar benachbarte zugeordnete oder
+angenommene Wegpunkte. Die Kartenansicht lässt sich mit ✕ ausblenden; ein
+Zeitraumwechsel schließt sie ebenfalls. Gespeicherte Wahlen bleiben dabei erhalten.
+
+## Mehrdeutige Hops im Paketdetail
+
+Für mehrdeutige 1-, 2- und 3-Byte-Hops schlägt die Karte standardmäßig räumlich passende
+Stationen vor. **≈ und orange Linien bleiben Vermutungen**, auch wenn jemand sie
+bestätigt. Unbekannte Zwischenstationen bleiben Lücken. Die ursprüngliche
+Funkzuordnung, SNR-Auswertung und Heatmap werden durch diese Anzeige nicht verändert.
+
+Ein Klick auf ein Paket und danach auf ein Hop-Kürzel öffnet seine Kandidaten.
+**Vorschlag übernehmen** bestätigt den Vorschlag; alternativ lässt sich eine andere
+Station auswählen. Erst **Dauerhaft für alle speichern** mit dem fünfstelligen
+Bild-Captcha speichert die Wahl. Sie gilt für alle Besucher und weitere Pakete mit
+**demselben Kürzel und Bezugsknoten am selben Empfänger**, nicht pauschal für dieses
+Byte weltweit. Die SQLite-Speicherung übersteht einen Dienstneustart. Mit einem
+weiteren Captcha lässt sich die gespeicherte Wahl auf Automatik zurückstellen.
+Noch nicht gespeicherte Auswahlen sind lediglich Vorschauen.
+
+**Kandidaten auf Karte ansehen** zoomt auf die räumlich zulässigen Kandidaten
+und hebt sie orange hervor. Ein Klick auf eine Station öffnet ihre Angaben;
+**Diese Station auswählen** führt zum Captcha und zur dauerhaften Speicherung.
+Fehlt ein direkt benachbarter zugeordneter Hop, verwendet die Automatik den
+nächstgelegenen Kandidaten bis 200 km vom letzten davor bekannten Hop.
+Stationen ohne Koordinaten lassen sich so nicht räumlich zuordnen. Über
+unbekannte Zwischenhops wird weiterhin keine direkte Linie gezeichnet.
+
+Während die Hop-Karte geöffnet ist, zeigt sie ausschließlich den ausgewählten
+Pfad bzw. dessen ausdrücklich eingeblendete Kandidaten. Neue Pakete werden weiter
+empfangen und gespeichert, erzeugen dort aber keine Liveblitze oder anderen
+Stationsmarker. Das Schließen der Hop-Karte stellt die Liveansicht wieder her.
+
+Das Captcha ist eine einfache Bot-Hürde, keine Anmeldung oder Identitätsprüfung.
+Jeder Besucher kann nach dem Captcha eine gemeinsame Anzeige-Vermutung ändern.
+Die API prüft Sitzung, Einmalverwendung, Ablaufzeit, Datengröße, gültige Kandidaten
+und die aktuelle Änderungsrevision. Die letzten 2.000 Änderungen werden in einer
+separaten SQLite-Tabelle protokolliert. Rohpakete bleiben unverändert.
+
+Optional kann `HOP_DEFAULT_HINTS` im Environment eine JSON-Zuordnung von
+zweistelligen Hex-Kürzeln auf vollständige 64-stellige Knotenkennungen enthalten.
+Diese Betreiberhinweise wirken nur bei räumlich passenden Kandidaten; eine gültige
+gespeicherte Wahl hat Vorrang. Ohne räumlichen Anschluss wird kein Pfad erfunden.
+
+Die gemeinsame Bearbeitung ist für den bereitgestellten Proxy-Pfad `/meshcore/`
+konfiguriert; auch das Sitzungscookie ist auf diesen Pfad begrenzt.
+
+Bereits offene Tabs nach der Aktualisierung neu laden. Versionskennungen an
+JavaScript und CSS verhindern die Wiederverwendung einer alten Cache-Fassung.
+
+## Sicherheitskorrekturen vom 12.12.2026
+
+- Paket-IDs werden vor der SQLite-Abfrage auf positive 64-Bit-Werte begrenzt.
+  Eine übergroße Zahl liefert 404 statt eines internen Fehlers (500).
+- Getesteter Python-Stand: `cryptography==51.0.1`, `pip==26.3.1`;
+  übrige Bibliotheken bleiben auf den in `requirements.lock.txt` festgelegten
+  Versionen. Betriebssystem-Updates aktualisieren diese virtuelle Umgebung
+  nicht automatisch.
+- Ein vorgeschalteter Proxy muss die vollständige Content-Security-Policy
+  erhalten. Nur `frame-ancestors` schützt vor Einbettung, begrenzt aber keine
+  Skriptquellen. Die mitgelieferte Apache-Konfiguration enthält die vollständige
+  Richtlinie; beim vorgeschalteten Proxy muss sie ebenfalls wirksam bleiben.
+- Fail2ban-Sperren hinter einem Proxy brauchen eine vertrauenswürdig ermittelte
+  Client-IP. Ungeprüfte Forwarded-Header sind kein Identitätsnachweis;
+  andernfalls drohen Sperren gegen den gesamten Proxy.
+
+69 Python-Tests prüfen Protokoll, Signaturen, Pfade, Referenzen, Messwerte,
+HTTP-Grenzen, automatische Vorschläge, dauerhafte Kontextauswahl und Captcha.
+Der Browsertest prüft Desktop und Mobilgeräte, Speichern und Zurücksetzen,
+mehrere Sitzungen, ungelöste Lücken, HTML-ähnliche Stationsnamen und die ruhige
+Hop-Karte bei neuen Paketen. Er startet einen isolierten lokalen Testserver mit
+separater temporärer SQLite-Datei; niemals gegen die Produktivdatenbank ausführen.
+
+```sh
+python -m unittest discover -s tests -v
+PLAYWRIGHT_MODULE=/pfad/zu/node_modules/playwright python tests/run_persistent_hops_browser.py
+```
+
+Für den Browsertest müssen Node.js, Playwright samt Chromium und die Python-
+Abhängigkeiten installiert sein. `TEST_SCREENSHOT_DIR` speichert optionale Bilder.
+Der Wrapper beendet seinen Testserver und entfernt seine temporäre Datenbank.

@@ -42,78 +42,193 @@ setInterval(tick,1000);
 function updateCounts(){ $('rxcount').textContent=nf.format(counts.rx||0);$('txcount').textContent=nf.format(counts.tx||0);$('nodecount').textContent=nf.format(nodes.filter(n=>n.lat!==null&&n.lon!==null).length);$('stored').textContent=nf.format(stored)+' Pakete · bis 7 Tage Historie';}
 // Stationsmarker aktualisieren und nicht mehr sichtbare entfernen.
 // Die Quelle einer Position und der Empfangsbezug stehen im Stationsfenster.
-function renderNodes(list){nodes=list;const alive=new Set();for(const n of nodes){if(n.lat===null||n.lon===null)continue;alive.add(n.id);const home=n.id===receiver?.id;let marker=marks.get(n.id);if(!marker){marker=L.marker([n.lat,n.lon],{icon:L.divIcon({className:'station-icon',html:'<span class="station-dot'+(home?' home':'')+'"></span>',iconSize:home?[32,32]:[22,22]}),title:n.name}).addTo(map);marks.set(n.id,marker);}else marker.setLatLng([n.lat,n.lon]);const popup=el('div');popup.append(el('b','',n.name),el('div','',n.lat.toFixed(5)+' / '+n.lon.toFixed(5)),el('small','',home?'Eigener Empfänger · Empfänger':n.position_source==='reference'?'Position: '+(n.reference_name||'Externe Quelle')+' · externe Referenz'+(n.verified?' · Identität per Funk bestätigt':''):'Signierte Knoteninfo · Standort vom Knoten gemeldet'),el('pre','',n.id.slice(0,16)+'…'));if(!home&&n.observation){const evidence=n.observation.kind==='received_advert'?'Knoteninfo im eigenen RX empfangen (ggf. weitergeleitet)':'Regional vermuteter Hop im eigenen RX-Pfad';popup.append(el('div','',evidence),el('small','','Zuletzt beobachtet: '+new Date(n.observation.last_seen*1000).toLocaleString('de-DE')));}marker.bindPopup(popup);const label=el('span','',home?'Empfänger':n.name);marker.bindTooltip(label,{permanent:home,direction:'right',offset:[12,0]});}for(const [id,m]of marks){if(!alive.has(id)){m.remove();marks.delete(id);}}updateCounts();$('maphint').hidden=!status.healthy;}
+function renderNodes(list){const base=list.filter(n=>!n.display_hypothesis),ids=new Set(base.map(n=>n.id));for(const p of packets)for(const h of displayRoute(p).hops||[]){if(h.state==='assumed'&&h.node&&!ids.has(h.node.id)){base.push({...h.node,display_hypothesis:true,observation:{kind:'display_hypothesis',last_seen:p.received_at}});ids.add(h.node.id);}}nodes=base;const alive=new Set();for(const n of nodes){if(n.lat===null||n.lon===null)continue;alive.add(n.id);const home=n.id===receiver?.id;let marker=marks.get(n.id);if(!marker){marker=L.marker([n.lat,n.lon],{icon:L.divIcon({className:'station-icon',html:'<span class="station-dot'+(home?' home':n.display_hypothesis?' assumed':'')+'"></span>',iconSize:home?[32,32]:[22,22]}),title:n.name}).addTo(map);marks.set(n.id,marker);}else marker.setLatLng([n.lat,n.lon]);const popup=el('div');popup.append(el('b','',n.name),el('div','',n.lat.toFixed(5)+' / '+n.lon.toFixed(5)),el('small','',home?'Eigener Empfänger · Empfänger':n.position_source==='reference'?'Position: '+(n.reference_name||'Externe Quelle')+' · externe Referenz'+(n.verified?' · Identität per Funk bestätigt':''):'Signierte Knoteninfo · Standort vom Knoten gemeldet'),el('pre','',n.id.slice(0,16)+'…'));if(!home&&n.observation){const evidence=n.observation.kind==='display_hypothesis'?'Anzeige-Vermutung; keine bestätigte RX-Station':n.observation.kind==='received_advert'?'Knoteninfo im eigenen RX empfangen (ggf. weitergeleitet)':'Regional vermuteter Hop im eigenen RX-Pfad';popup.append(el('div','',evidence),el('small','','Zuletzt beobachtet: '+new Date(n.observation.last_seen*1000).toLocaleString('de-DE')));}marker.bindPopup(popup);const label=el('span','',home?'Empfänger':n.name);marker.bindTooltip(label,{permanent:home,direction:'right',offset:[12,0]});}for(const [id,m]of marks){if(!alive.has(id)){m.remove();marks.delete(id);}}if(!$('packetmap').hidden)for(const marker of marks.values())marker.remove();updateCounts();$('maphint').hidden=!status.healthy;}
 // Den vom Server bewerteten Weg in Namen, ≈-Vermutungen und Fragezeichen übersetzen.
-function pathText(p){const hops=p.route_info?.hops||[];if(!hops.length)return p.route==='direct'?'Direktroute · Weg nicht beobachtbar':'Pfad nicht auflösbar';return hops.map(h=>h.node?(h.state==='probable'?'≈ ':'')+h.node.name:h.hash+(h.state==='ambiguous'?(h.nearby_candidates?.length?' (? '+h.nearby_candidates.map(n=>n.name).join(' / ')+')':' (?)'):h.state==='out_of_range'?' · außerhalb 1.000 km':' · unbekannt')).join(' → ');}
+function hopFocusActive(){return !$('packetmap').hidden||($('detail').open&&!!document.querySelector('.hop-explorer'));}
+function displayRoute(p){return p.display_route||p.route_info||{hops:[],segments:[]};}
+function pathText(p){const hops=displayRoute(p).hops||[];if(!hops.length)return p.route==='direct'?'Direktroute · Weg nicht beobachtbar':'Pfad nicht auflösbar';return hops.map(h=>h.node?(['probable','assumed'].includes(h.state)?'≈ ':'')+h.node.name:h.hash+(h.state==='ambiguous'?(h.candidates?' (? '+h.candidates+' Kandidaten)':' (?)'):h.state==='out_of_range'?' · außerhalb 1.000 km':' · unbekannt')).join(' → ');}
 // Die Paketliste neu zeichnen; ein Klick lädt das zugehörige Detail.
 function renderFeed(){const feed=$('feed');feed.replaceChildren();if(!packets.length){const empty=el('div','empty','Noch keine Pakete in dieser Auswahl.');empty.append(el('small','','Empfang und Speicherung laufen auch bei pausierter Anzeige weiter.'));feed.append(empty);}for(const p of packets.slice(0,100)){const card=el('button','packet');card.type='button';const top=el('div','packet-top');top.append(el('span','direction '+p.direction,p.direction.toUpperCase()),el('span','packet-type',p.label),el('time','packet-time',clock.format(new Date(p.received_at*1000))));const path=el('div','packet-path',pathText(p));path.title=path.textContent;const signal=el('div','packet-signal');signal.append(el('span','',p.rssi===null?'AUSGESENDET':Math.round(p.rssi)+' dBm'),el('span','',p.snr===null?'':p.snr.toFixed(1)+' dB SNR'),el('span','',p.path?.length?p.path.length+' Pfadkürzel':'ohne Pfadkürzel'));card.append(top,path,signal);card.addEventListener('click',()=>showPacket(p.id));feed.append(card);}$('feedcount').textContent=packets.length;}
 // Eine Datenabfrage an denselben Webserver senden und Fehler erkennen.
 async function api(path){const r=await fetch('api/'+path,{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}
 // Die passende Historie laden. Eine ältere, langsame Antwort
 // darf eine inzwischen neu gewählte Ansicht nicht überschreiben.
-async function refreshHistory(){const token=++generation;const d=await api('packets?limit=100&period='+$('period').value+'&direction='+direction);if(token!==generation)return;packets=d.packets;renderFeed();}
+async function refreshHistory(){const token=++generation;const d=await api('packets?limit=100&period='+$('period').value+'&direction='+direction);if(token!==generation)return;packets=d.packets;renderFeed();renderNodes(nodes.filter(n=>!n.display_hypothesis));}
 // Knoten, Status und Historie passend zum gewählten Zeitraum übernehmen.
 async function loadState(){const period=$('period').value;const d=await api('state?period='+period);if(period!==$('period').value)return;if(!receiver)map.setView([d.receiver.lat,d.receiver.lon],10);receiver=d.receiver;coverage=d.coverage||{};neighbors=d.neighbors||[];$('neighborcount').textContent=neighbors.length;counts=d.counts_hour;stored=d.stored;renderNodes(d.nodes);updateStatus(d.status);if(!paused)await refreshHistory();}
 // Ein neues Livepaket in Liste und Animation aufnehmen, soweit nicht pausiert.
-function onPacket(p){stored++;counts[p.direction]=(counts[p.direction]||0)+1;status.last_packet=p.received_at;updateCounts();if(paused)return;if(direction==='all'||p.direction===direction){packets=[p,...packets.filter(x=>x.id!==p.id)].slice(0,100);renderFeed();}if(motion&&!document.hidden){effects.push({p,t:performance.now()});effects=effects.slice(-40);}}
+function onPacket(p){stored++;counts[p.direction]=(counts[p.direction]||0)+1;status.last_packet=p.received_at;updateCounts();if(paused)return;if(direction==='all'||p.direction===direction){packets=[p,...packets.filter(x=>x.id!==p.id)].slice(0,100);renderFeed();}if(motion&&!document.hidden&&!hopFocusActive()){effects.push({p,t:performance.now()});effects=effects.slice(-40);}}
 // Den SSE-Ereignisstrom öffnen. Nach Wiederverbindung den Zustand neu laden,
 // damit während der Unterbrechung verpasste Ereignisse nicht unbemerkt fehlen.
-function connect(){eventSource=new EventSource('api/events');eventSource.addEventListener('packet',e=>onPacket(JSON.parse(e.data)));eventSource.addEventListener('nodes',()=>loadState().catch(showError));eventSource.addEventListener('status',e=>updateStatus(JSON.parse(e.data)));eventSource.addEventListener('resync',()=>loadState().catch(showError));eventSource.onopen=()=>loadState().catch(showError);eventSource.onerror=()=>updateStatus({...status,healthy:false,connected:false,error:'Webverbindung unterbrochen'});}
+function connect(){eventSource=new EventSource('api/events');eventSource.addEventListener('packet',e=>onPacket(JSON.parse(e.data)));eventSource.addEventListener('route_preferences',()=>{effects=[];loadState().catch(showError);if(!$('packetmap').hidden&&packetView){const id=packetView.id;api('packet/'+id).then(p=>{if(packetView?.id===id&&!$('packetmap').hidden)showPacketHops(p);}).catch(showError);}});eventSource.addEventListener('nodes',()=>loadState().catch(showError));eventSource.addEventListener('status',e=>updateStatus(JSON.parse(e.data)));eventSource.addEventListener('resync',()=>loadState().catch(showError));eventSource.onopen=()=>loadState().catch(showError);eventSource.onerror=()=>updateStatus({...status,healthy:false,connected:false,error:'Webverbindung unterbrochen'});}
 // Eine gestörte Verbindung sichtbar melden, statt Livebetrieb vorzutäuschen.
 function showError(e){updateStatus({...status,connected:false,healthy:false,error:String(e)});$('offline').textContent='Die Liveverbindung ist unterbrochen. Automatischer Neuversuch …';}
 // Ein Detailfenster leeren, beschriften und öffnen.
 function showDialog(title){$('detailtitle').textContent=title;$('detailbody').replaceChildren();if(!$('detail').open)$('detail').showModal();}
 // Die vollständigen Daten eines Archivpakets laden, einschließlich Rohdaten.
 // Ein inzwischen geschlossenes oder gewechseltes Fenster nicht überschreiben.
-async function showPacket(id){showDialog('Paket #'+id);try{const p=await api('packet/'+id);if(!$('detail').open||$('detailtitle').textContent!=='Paket #'+id)return;const dl=el('dl');const fields=[['Typ',p.label],['Richtung',p.direction.toUpperCase()],['Empfang im Collector',new Date(p.received_at*1000).toLocaleString('de-DE')],['Gerätezeit',p.device_time_status==='fallback'?'Nicht synchronisiert (MeshCore-Ersatzuhr)':p.device_time_status==='unset'||!(p.device_ts>1577836800)?'Nicht synchronisiert':new Date(p.device_ts*1000).toLocaleString('de-DE')],['RSSI / SNR',(p.rssi??'—')+' dBm / '+(p.snr??'—')+' dB'],['Sequenz / Boot',p.seq+' / '+p.boot],['Paketkennung',p.packet_hash],['Route',p.route_info?.note||p.route],['Inhalt',p.encrypted?'Verschlüsselt; wird nicht entschlüsselt':p.advert?'Signierte Knoteninfo':p.label]];for(const [k,v]of fields)dl.append(el('dt','',k),el('dd','',v));$('detailbody').append(dl,el('p','',pathText(p)));renderHopCandidates(p);if(p.error||p.advert_error)$('detailbody').append(el('p','',p.error||p.advert_error));$('detailbody').append(el('h3','','Rohpaket'),el('pre','',p.raw));}catch(e){$('detailbody').append(el('p','','Details nicht verfügbar: '+e.message));}}
+async function showPacket(id){showDialog('Paket #'+id);try{const p=await api('packet/'+id);if(!$('detail').open||$('detailtitle').textContent!=='Paket #'+id)return;const dl=el('dl');const fields=[['Typ',p.label],['Richtung',p.direction.toUpperCase()],['Empfang im Collector',new Date(p.received_at*1000).toLocaleString('de-DE')],['Gerätezeit',p.device_time_status==='fallback'?'Nicht synchronisiert (MeshCore-Ersatzuhr)':p.device_time_status==='unset'||!(p.device_ts>1577836800)?'Nicht synchronisiert':new Date(p.device_ts*1000).toLocaleString('de-DE')],['RSSI / SNR',(p.rssi??'—')+' dBm / '+(p.snr??'—')+' dB'],['Sequenz / Boot',p.seq+' / '+p.boot],['Paketkennung',p.packet_hash],['Route',displayRoute(p).note||p.route],['Inhalt',p.encrypted?'Verschlüsselt; wird nicht entschlüsselt':p.advert?'Signierte Knoteninfo':p.label]];for(const [k,v]of fields)dl.append(el('dt','',k),el('dd','',v));$('detailbody').append(dl);renderHopCandidates(p);effects=[];if(p.error||p.advert_error)$('detailbody').append(el('p','',p.error||p.advert_error));$('detailbody').append(el('h3','','Rohpaket'),el('pre','',p.raw));}catch(e){$('detailbody').append(el('p','','Details nicht verfügbar: '+e.message));}}
 const packetHopLayer=L.layerGroup().addTo(map);
-// Nur die zusätzliche Weganzeige des ausgewählten Pakets entfernen.
-function clearPacketHops(){packetHopLayer.clearLayers();$('packetmap').hidden=true;}
-// Aufgelöste Hops und mögliche Kandidaten getrennt auf die Karte setzen.
-// Orange bedeutet Vermutung; eigene TX-Abschlüsse heißen ausdrücklich Eigener Sender.
-function showPacketHops(p){
- clearPacketHops();const points=new Map();let candidateCount=0;
- const add=(n,label,possible)=>{if(!Number.isFinite(n?.lat)||!Number.isFinite(n?.lon))return;
-  let entry=points.get(n.id);if(!entry){entry={node:n,labels:[],possible};points.set(n.id,entry);}
-  entry.labels.push(label);entry.possible=entry.possible||possible;};
- let number=0;
- for(const h of p.route_info?.hops||[]){
-  const isEnd=h.state==='receiver',isTx=h.state==='transmitter',isOrigin=h.state==='signed';
-  const label=isTx?'Eigener Sender':isEnd?'Empfänger':isOrigin?'Ursprung':(++number)+': '+h.hash;
-  if(h.node)add(h.node,label,h.state==='probable');
-  else for(const n of h.nearby_candidates||[])add(n,label+' ?',true);
- }
- for(const e of points.values()){
-  const n=e.node;if(e.possible)candidateCount++;
-  const popup=el('div');popup.append(el('b','',(e.possible?'≈ ':'')+n.name),el('p','',e.labels.join(' · ')),el('p','',e.possible?'Möglicher Hop: Hash und Position passen. Keine bestätigte Stationszuordnung.':'Signierter Ursprung oder eigene Empfangs-/Sendestation.'),el('pre','',n.id));
-  const label=el('span','',e.labels.join(' / '));
-  L.circleMarker([n.lat,n.lon],{radius:8,color:e.possible?'#f4bd6a':'#68e2c3',weight:3,fillColor:e.possible?'#f4bd6a':'#68e2c3',fillOpacity:.35,dashArray:e.possible?'3 3':undefined})
-   .bindTooltip(label,{permanent:true,direction:'top',className:'packet-hop-label'}).bindPopup(popup).addTo(packetHopLayer);
- }
- for(const s of p.route_info?.segments||[])L.polyline([s.from,s.to],{color:'#68e2c3',weight:2,opacity:.65,dashArray:s.probable?'5 5':undefined}).addTo(packetHopLayer);
- $('packetmaptext').textContent='Paket #'+p.id+' · '+candidateCount+' mögliche Stationen · Orange = Vermutung';
- $('packetmap').hidden=false;$('detail').close();$('map').scrollIntoView({block:'center',behavior:'smooth'});
- if(points.size){const bounds=L.latLngBounds([...points.values()].map(e=>[e.node.lat,e.node.lon]));map.invalidateSize();map.fitBounds(bounds,{paddingTopLeft:[45,130],paddingBottomRight:[45,85],maxZoom:12});}
+// Eine noch nicht gespeicherte Auswahl ist nur eine Vorschau. Erst das
+// Captcha-Formular speichert sie als gemeinsame Anzeige-Vermutung auf dem Server.
+let packetView=null;
+const reopenHops=el('button','iconbutton','Hop-Auswahl');
+reopenHops.type='button';reopenHops.onclick=()=>{if(packetView)showPacket(packetView.id);};
+$('packetmap').insertBefore(reopenHops,$('clearpackethops'));
+
+// Bei einem anderen Paket oder bewusstem Löschen alle eigenen Annahmen verwerfen.
+function clearPacketHops(reset=true){packetHopLayer.clearLayers();$('packetmap').hidden=true;for(const marker of marks.values())if(!map.hasLayer(marker))marker.addTo(map);if(reset)packetView=null;}
+function hopName(h){
+ if(h.node)return (h.state==='assumed'?h.hash+' · ≈ ':h.state==='probable'?'≈ ':'')+h.node.name;
+ return h.hash+' · '+(h.state==='ambiguous'?(h.candidates||0)+' Kandidaten':h.state==='out_of_range'?'außerhalb des Bereichs':'unbekannt');
 }
-$('clearpackethops').onclick=clearPacketHops;
+function hopRole(h,i){return h.state==='transmitter'?'Eigener Sender':h.state==='receiver'?'Empfänger':h.state==='signed'?'Ursprung':'Hop '+(i+1)+' · '+h.hash;}
+function hasPosition(n){return Number.isFinite(n?.lat)&&Number.isFinite(n?.lon);}
 
-// Die begrenzten räumlichen Kandidaten erläutern und den Kartenknopf anbieten.
+// Standardansicht: zugeordnete Stationen und eigene Auswahlen. Bei focusIndex
+// zusätzlich die räumlich passenden Kandidaten genau dieses Hops einblenden.
+function hopMapPadding(){
+ const box=$('map').getBoundingClientRect(),banner=$('packetmap').getBoundingClientRect();
+ return {paddingTopLeft:[45,Math.max(130,banner.bottom-box.top+35)],paddingBottomRight:[45,85]};
+}
+function showPacketHops(p,focusIndex=null){
+ clearPacketHops(false);
+ const hops=displayRoute(p).hops||[],choices=packetView?.id===p.id?packetView.choices:new Map();
+ const points=new Map(),focusCandidates=focusIndex!==null?(hops[focusIndex]?.nearby_candidates||[]).filter(hasPosition):[],focusIds=new Set(focusCandidates.map(n=>n.id));
+ const add=(n,label,possible,manual=false)=>{
+  if(!hasPosition(n))return;
+  let entry=points.get(n.id);if(!entry){entry={node:n,labels:[],possible,manual};points.set(n.id,entry);}
+  entry.labels.push(label);entry.possible=entry.possible||possible;entry.manual=entry.manual||manual;
+ };
+ hops.forEach((h,i)=>{
+  const chosen=choices.get(i),role=hopRole(h,i);
+  if(chosen)add(chosen,role+' · Vorschau',true,true);
+  else if(h.node)add(h.node,role+(h.state==='assumed'?' · Vermutung':''),['probable','assumed'].includes(h.state));
+  if(i===focusIndex&&h.editable)for(const n of h.nearby_candidates||[])if(n.id!==chosen?.id)add(n,role+' ?',true);
+ });
+ for(const e of points.values()){
+  const n=e.node;
+  const popup=el('div');popup.append(el('b','',(e.possible?'≈ ':'')+n.name),el('p','',e.labels.join(' · ')),el('p','',e.manual?'Von dir gewählte Annahme. Keine bestätigte Stationszuordnung.':e.possible?'Möglicher Hop: Hash und Position passen. Keine bestätigte Stationszuordnung.':'Signierter Ursprung oder eigene Empfangs-/Sendestation.'),el('pre','',n.id));
+  // Im Kandidatenmodus stehen die anklickbaren Alternativen im Vordergrund.
+  // Die Auswahl öffnet anschließend dasselbe geprüfte Captcha-Formular wie die Liste.
+  const candidate=focusIds.has(n.id),muted=focusIndex!==null&&!candidate;
+  if(candidate){
+   const choose=el('button','mapbutton','Diese Station auswählen');choose.type='button';choose.dataset.candidateId=n.id;
+   choose.onclick=async()=>{
+    if(packetView?.id!==p.id)return;
+    packetView.activeHop=focusIndex;packetView.choices.set(focusIndex,n);packetView.pendingMapChoice={hop:focusIndex,node:n.id};
+    map.closePopup();await showPacket(p.id);
+   };popup.append(choose);
+  }
+  L.circleMarker([n.lat,n.lon],{radius:candidate?12:e.manual?10:8,color:candidate||e.possible?'#f4bd6a':'#68e2c3',weight:candidate?4:3,fillColor:candidate||e.possible?'#f4bd6a':'#68e2c3',fillOpacity:candidate?.7:muted?.12:.35,opacity:muted?.3:1,dashArray:candidate?undefined:e.possible?'3 3':undefined,candidateId:candidate?n.id:null})
+   .bindTooltip(el('span','',candidate?n.name:e.labels.join(' / ')),{permanent:true,direction:'top',className:'packet-hop-label'}).bindPopup(popup,{maxWidth:Math.min(260,innerWidth-90),autoPanPaddingTopLeft:[45,250],autoPanPaddingBottomRight:[45,85]}).addTo(packetHopLayer);
+ }
+ for(const s of displayRoute(p).segments||[]){if(choices.has(s.hop_index)||choices.has(s.hop_index+1))continue;L.polyline([s.from,s.to],{color:s.assumed?'#f4bd6a':'#68e2c3',weight:2,opacity:.65,dashArray:s.probable?'5 5':undefined,assumed:!!s.assumed}).addTo(packetHopLayer);}
+ // Angenommene Linien nur zwischen unmittelbar benachbarten Wegpunkten zeichnen.
+ // Ein ungelöster Hop dazwischen bleibt eine Lücke, selbst wenn Endpunkte bekannt sind.
+ for(let i=1;i<hops.length;i++){
+  const a=choices.get(i-1)||hops[i-1].node,b=choices.get(i)||hops[i].node;
+  if((choices.has(i-1)||choices.has(i))&&hasPosition(a)&&hasPosition(b)&&a.id!==b.id&&L.latLng(a.lat,a.lon).distanceTo(L.latLng(b.lat,b.lon))<=300000)
+   L.polyline([[a.lat,a.lon],[b.lat,b.lon]],{color:'#f4bd6a',weight:3,dashArray:'2 8',assumed:true}).bindTooltip('Angenommener Verlauf · nicht bestätigt').addTo(packetHopLayer);
+ }
+ // Linien dürfen den Klick auf einen darüberliegenden Kandidaten nicht abfangen.
+ for(const layer of packetHopLayer.getLayers())if(layer instanceof L.CircleMarker)layer.bringToFront();
+ $('packetmaptext').textContent='Paket #'+p.id+' · '+(choices.size?'Vorschau · noch nicht gespeichert':'Vermuteter Verlauf · Automatik / gespeicherte Wahl')+(focusIndex!==null?' · Kandidaten für '+hops[focusIndex].hash:'')+' · Orange = Vermutung';
+ $('packetmap').hidden=false;effects=[];for(const marker of marks.values())marker.remove();$('detail').close();$('map').scrollIntoView({block:'center',behavior:'smooth'});
+ // Beim Auswählen auf die Kandidaten zoomen, nicht auf den gesamten Paketpfad.
+ const zoomNodes=focusCandidates.length?focusCandidates:[...points.values()].map(e=>e.node);
+ if(zoomNodes.length){const bounds=L.latLngBounds(zoomNodes.map(n=>[n.lat,n.lon]));map.invalidateSize();map.fitBounds(bounds,{...hopMapPadding(),maxZoom:14,animate:false});}
+}
+$('clearpackethops').onclick=()=>clearPacketHops();
+
+// Die kompakte Leiste ersetzt lange Namensketten. Nur der angeklickte Hop öffnet
+// seine Kandidatenliste. Gespeicherte Wahlen helfen der Anzeige-Zuordnung;
+// sie verändern keine ursprünglichen Funkdaten oder Messwerte.
+// Vorschläge gelten sofort für die Anzeige. Eine Besucheränderung wird erst
+// nach erfolgreichem Captcha auf dem Server für diesen Bezugsknoten gespeichert.
 function renderHopCandidates(p){
- const button=el('button','mapbutton','Hops auf Karte anzeigen');button.id='showpackethops';button.type='button';button.onclick=()=>showPacketHops(p);$('detailbody').append(button);
-
- const hops=(p.route_info?.hops||[]).filter(h=>h.nearby_radius_km);
- if(hops.length){$('detailbody').append(el('h3','','Mögliche 1-Byte-Hops · 300 km'));
- for(const h of hops){const section=el('div','hop-candidates');section.append(el('strong','',h.hash+' · Bezug: '+h.anchors.map(a=>a.name).join(' / ')));
- for(const n of h.nearby_candidates)section.append(el('p','', '≈ '+n.name+' · '+n.distances_km.map(d=>nf.format(d)+' km').join(' / ')+' · Kennung '+n.id.slice(0,6)));
- if(!h.nearby_candidates.length)section.append(el('p','','Kein Kandidat mit bekannter Position innerhalb von 300 km.'));
- if(h.unlocated_candidates)section.append(el('small','',h.unlocated_candidates+' weitere Hash-Treffer ohne Position: räumlich nicht prüfbar.'));
- $('detailbody').append(section);}}
- if(p.direction==='tx')$('detailbody').append(el('p','','TX: Gelbe Blitze laufen von Empfänger aus rückwärts entlang des bekannten Pfads als Sendeeffekt. Tatsächliche Empfänger und weiterer Funkweg sind nicht bekannt.'));
+ if(packetView?.id!==p.id){clearPacketHops();packetView={id:p.id,choices:new Map(),activeHop:null};}
+ const view=packetView,hops=displayRoute(p).hops||[];
+ const section=el('section','hop-explorer'),nav=el('nav','hop-nav'),list=el('ol','hop-strip');
+ nav.setAttribute('aria-label','Paketpfad: Hop für Details auswählen');nav.append(list);
+ section.append(el('h3','','Vermuteter Paketpfad'),el('p','hop-explanation','Die Karte verwendet automatisch passende Vermutungen. Kürzel anklicken, um eine andere Station mit Captcha dauerhaft für alle Besucher zu speichern.'),nav);
+ const panel=el('div','hop-panel');panel.id='hop-panel';panel.hidden=true;
+ const controls=el('div','hop-controls'),show=el('button','mapbutton','Vermuteten Verlauf auf Karte anzeigen');
+ show.id='showpackethops';show.type='button';show.onclick=()=>showPacketHops(p);
+ controls.append(show);section.append(panel,controls);$('detailbody').append(section);
+ let captcha=null;
+ function paintNav(){
+  list.replaceChildren();
+  hops.forEach((h,i)=>{
+   const item=el('li'),chosen=view.choices.get(i),button=el('button','hop-chip'+(chosen||h.state==='assumed'?' assumed':''),chosen?h.hash+' · Vorschau: '+chosen.name:hopName(h));
+   button.type='button';button.dataset.hopIndex=i;button.title=button.textContent;
+   button.setAttribute('aria-controls',panel.id);button.setAttribute('aria-expanded',String(view.activeHop===i));
+   button.onclick=()=>{view.activeHop=view.activeHop===i?null:i;paintNav();paintPanel();list.querySelector('[data-hop-index="'+i+'"]').focus();};
+   item.append(button);if(i<hops.length-1){const arrow=el('span','hop-arrow','→');arrow.setAttribute('aria-hidden','true');item.append(arrow);}list.append(item);
+  });
+  if(!hops.length)list.append(el('li','','Kein rekonstruierbarer Pfad.'));
+ }
+ function paintPanel(){
+  panel.replaceChildren();const i=view.activeHop;panel.hidden=i===null;if(i===null||!hops[i])return;
+  const h=hops[i];panel.append(el('h4','',hopRole(h,i)));
+  if(h.node)panel.append(el('p','',hopName(h)));
+  if(!h.editable){
+   panel.append(el('p','',h.state==='probable'?'Regional vermutete Zuordnung.':h.state==='signed'?'Signierte Knoteninfo; Position vom Knoten gemeldet.':h.node?'Eigene Station aus dem lokalen Empfangs-/Sendekontext.':'Keine räumlich passende Station bekannt.'));return;
+  }
+  panel.append(el('p','',h.method==='saved_preference'?'Gespeicherte Besucherwahl · weiterhin eine Vermutung.':h.method==='automatic_last_known'?'Automatik: nächster Kandidat bis 200 km vom letzten bekannten Hop · weiterhin eine Vermutung.':h.method==='automatic_hint'?'Automatik: bevorzugter Stationshinweis · weiterhin eine Vermutung.':h.node?'Automatik: räumlich naheliegender Kandidat · weiterhin eine Vermutung.':'Automatik konnte keinen angrenzenden Kandidaten auswählen.'),
+   el('p','hop-scope','Gilt dauerhaft für '+h.hash+' beim Bezugsknoten '+h.preference_anchor.name+' — auch in anderen Paketen und für andere Besucher.'));
+  if(h.preference_warning)panel.append(el('p','hop-caution',h.preference_warning));
+  const candidates=h.nearby_candidates||[];
+  panel.append(el('p','',candidates.length+' auswählbare Kandidaten. '+h.candidate_note));
+  const all=el('button','mapbutton','Kandidaten auf Karte ansehen');all.type='button';all.onclick=()=>showPacketHops(p,i);panel.append(all);
+  const fieldset=el('fieldset','hop-options');fieldset.append(el('legend','','Andere Station auswählen'));
+  const savebox=el('div','hop-save-box');
+  for(const n of candidates){
+   const label=el('label','hop-option'),input=el('input');input.type='radio';input.name='hop-'+i;input.value=n.id;input.checked=(view.choices.get(i)||h.node)?.id===n.id;
+   const text=el('span');text.append(el('strong','',n.name),el('small','',n.distances_km.map(d=>nf.format(d)+' km').join(' / ')+' zum Bezug · Kennung '+n.id.slice(0,6)));
+   input.onchange=()=>{view.choices.set(i,n);clearPacketHops(false);paintNav();openSave(n.id);};label.append(input,text);fieldset.append(label);
+  }
+  panel.append(fieldset);
+  if(h.node&&h.method!=='saved_preference'){const accept=el('button','mapbutton','Vorschlag übernehmen');accept.type='button';accept.onclick=()=>openSave(h.node.id);panel.append(accept);}
+  if(h.saved_node){const automatic=el('button','iconbutton','Gespeicherte Wahl auf Automatik zurückstellen');automatic.type='button';automatic.onclick=()=>openSave(null);panel.append(automatic);}
+  panel.append(savebox,el('p','hop-caution','Keine bestätigte Stationsidentität. Funkdaten, Heatmap-Zählungen und SNR-Messwerte werden nicht umgeschrieben.'));
+  async function openSave(nodeId){
+   savebox.replaceChildren();const form=el('form','hop-save-form'),caption=el('p','',nodeId?'Diese Station dauerhaft als Vermutung speichern: '+(candidates.find(n=>n.id===nodeId)?.name||nodeId):'Gespeicherte Wahl entfernen und künftig wieder automatisch vermuten:'),img=el('img','captcha-image');
+   img.alt='Captcha: fünf abgebildete Ziffern eingeben';img.width=230;img.height=64;
+   const label=el('label','','Captcha'),answer=el('input');answer.type='text';answer.inputMode='numeric';answer.autocomplete='off';answer.pattern='[0-9]{5}';answer.maxLength=5;answer.required=true;label.append(answer);
+   const submit=el('button','mapbutton','Dauerhaft für alle speichern'),reload=el('button','iconbutton','Neues Captcha'),feedback=el('p','hop-feedback');submit.type='submit';submit.disabled=true;reload.type='button';feedback.setAttribute('role','status');
+   form.append(caption,img,label,submit,reload,feedback);savebox.append(form);
+   async function loadCaptcha(force=false){
+    submit.disabled=true;reload.disabled=true;
+    try{if(force||!captcha)captcha=await api('hop-captcha');if(!form.isConnected)return;img.src=captcha.image;answer.value='';submit.disabled=false;}
+    catch(e){feedback.textContent='Captcha nicht verfügbar: '+e.message;}finally{reload.disabled=false;}
+   }
+   reload.onclick=()=>loadCaptcha(true);
+   form.onsubmit=async e=>{
+    e.preventDefault();if(!captcha)return;submit.disabled=true;reload.disabled=true;feedback.textContent='Speichere …';
+    try{
+     const response=await fetch('api/hop-preferences',{method:'POST',headers:{'Content-Type':'application/json','X-MeshCore-Edit':'1'},body:JSON.stringify({packet_id:p.id,hop_index:i,node_id:nodeId,revision:h.preference_revision,captcha_id:captcha.id,captcha_answer:answer.value})});
+     captcha=null;if(!response.ok)throw Error(await response.text());
+     const result=await response.json();view.choices.clear();await showPacket(p.id);await loadState();
+     if($('detail').open&&$('detailtitle').textContent==='Paket #'+p.id){const note=el('p','hop-success','Dauerhaft gespeichert: '+result.scope);note.setAttribute('role','status');$('detailbody').prepend(note);}
+    }catch(error){feedback.textContent=error.message;captcha=null;await loadCaptcha(true);}finally{submit.disabled=false;reload.disabled=false;}
+   };
+   await loadCaptcha();
+   if(form.isConnected){form.scrollIntoView({block:'nearest'});answer.focus({preventScroll:true});}
+  }
+  if(view.pendingMapChoice?.hop===i){
+   const selection=view.pendingMapChoice;delete view.pendingMapChoice;
+   if(candidates.some(n=>n.id===selection.node))openSave(selection.node);
+   else savebox.append(el('p','hop-caution','Der gewählte Kandidat ist inzwischen nicht mehr verfügbar. Bitte erneut auswählen.'));
+  }
+ }
+ paintNav();paintPanel();
+ if(p.direction==='tx')$('detailbody').append(el('p','','TX: Gelbe Blitze sind ein Sendeeffekt entlang des vermuteten bisherigen Pfads. Tatsächliche Empfänger und weiterer Funkweg sind nicht bekannt.'));
 }
 // Bei TX nur den zusammenhängenden bekannten Abschnitt ab eigener Station
 // rückwärts animieren. Das ist ein Sendeeffekt, kein Nachweis weiterer Empfänger.
 function animationSegments(p){
- const segments=p.route_info?.segments||[];
+ const segments=displayRoute(p).segments||[];
  if(p.direction!=='tx')return segments;
  // TX flood paths record preceding hops, not future recipients. Animate only
  // the contiguous suffix from our transmitter, never across an unknown hop.
@@ -123,7 +238,7 @@ function animationSegments(p){
  return outgoing;
 }
 $('close').onclick=()=>$('detail').close();$('detail').addEventListener('click',e=>{if(e.target===$('detail')){$('detail').close();}});
-$('info').onclick=()=>{showDialog('Was zeigt die Karte?');for(const text of ['Die angezeigten Funkpakete kommen ausschließlich vom RAK4631 am Empfänger. Grün markiert Empfang, Bernstein eine Aussendung. Auch ohne bekannten Pfad pulsiert der eigene Standort.','Namen und Positionen stammen aus signierten Funk-Knoteninfos sowie öffentlichen Knotenkatalogen. Vorrang: eigene Funkdaten, offizielle MeshCore-API, danach DM0MAX für fehlende Daten. Externe Positionen sind im Knotenfenster gekennzeichnet und werden stündlich aktualisiert. Fremde Pakete und Nachrichten werden nicht importiert. Sichtbar sind nur im gewählten Zeitraum empfangene Knoteninfos und eindeutig zugeordnete Hops eigener RX-Pakete; eine weitergeleitete Knoteninfo bedeutet keinen direkten Funkkontakt. Die Kartendarstellung ist auf 1.000 km um Empfänger begrenzt. Ausgeschlossene Hops bleiben Lücken. Eine Signatur bestätigt den Absender, nicht den tatsächlichen Standort.','Blitze verbinden auflösbare, aufeinanderfolgende Stationen eines Flood-Pfads. ≈ bedeutet regional vermutet: Kandidaten mit bekannten Standorten über 1.000 km werden vor der Zuordnung ausgeschlossen. Kurze Hashes können dennoch kollidieren; Für mehrdeutige 1-Byte-Hops werden passende Knoten bis 300 km zum unmittelbar benachbarten zugeordneten Hop geprüft. Ein räumlicher Kandidat erscheint mit ≈; mehrere werden als Möglichkeiten im Paketdetail genannt, ohne eine Strecke zu erfinden. Knoten ohne Position bleiben räumlich ungeprüft. Bei unbekannten oder mehrdeutigen Stationen bleibt eine Lücke. Direktrouten werden nicht als empfangener Weg gezeichnet.','Grüne Blitze folgen dem Empfangspfad. Gelbe TX-Blitze laufen von Empfänger aus als Sendeeffekt in Gegenrichtung entlang des bekannten Pfads; sie belegen keinen Empfang bei anderen Stationen. Die Geschwindigkeit des Blitzes ist ein Darstellungseffekt, keine Laufzeitmessung. Verschlüsselte Nachrichten bleiben verschlüsselt.','Heartbeats kommen alle fünf Sekunden. Ab 20 Sekunden ohne Heartbeat wird die Verbindung als gestört angezeigt. Der RAM-Puffer im RAK hält 64 Pakete; Überläufe und Sequenzlücken sind sichtbar. Das Webboard speichert höchstens sieben Tage und ungefähr 100.000 Pakete.','Pause hält nur die Anzeige an. Empfang und Speicherung laufen weiter. Kartenkacheln kommen von OpenStreetMap; dafür benötigt der Browser Internetzugang.'])$('detailbody').append(el('p','',text));};
+$('info').onclick=()=>{showDialog('Was zeigt die Karte?');for(const text of ['Die angezeigten Funkpakete kommen ausschließlich vom RAK4631 am Empfänger. Grün markiert Empfang, Bernstein eine Aussendung. Auch ohne bekannten Pfad pulsiert der eigene Standort.','Namen und Positionen stammen aus signierten Funk-Knoteninfos sowie öffentlichen Knotenkatalogen. Vorrang: eigene Funkdaten, offizielle MeshCore-API, danach DM0MAX für fehlende Daten. Externe Positionen sind im Knotenfenster gekennzeichnet und werden stündlich aktualisiert. Fremde Pakete und Nachrichten werden nicht importiert. Sichtbar sind im gewählten Zeitraum empfangene Knoteninfos, zugeordnete Hops eigener RX-Pakete und orange markierte Anzeige-Vermutungen; eine weitergeleitete Knoteninfo bedeutet keinen direkten Funkkontakt. Die Kartendarstellung ist auf 1.000 km um Empfänger begrenzt. Ausgeschlossene Hops bleiben Lücken. Eine Signatur bestätigt den Absender, nicht den tatsächlichen Standort.','Blitze verbinden auflösbare, aufeinanderfolgende Stationen eines Flood-Pfads. ≈ bedeutet regional vermutet: Kandidaten mit bekannten Standorten über 1.000 km werden vor der Zuordnung ausgeschlossen. Kurze Hashes können dennoch kollidieren; Für mehrdeutige 1-Byte-Hops werden passende Knoten bis 300 km zum unmittelbar benachbarten zugeordneten Hop geprüft. Mehrdeutige kurze Hop-Kennungen werden automatisch räumlich vermutet. ≈ und orange Linien kennzeichnen diese Annahmen. Im Paketdetail kann jeder Besucher nach einem Captcha einen Vorschlag übernehmen oder ändern; gespeichert wird die Wahl für dasselbe Kürzel beim selben Bezugsknoten. Das bestätigt keine Stationsidentität und verändert keine SNR-Messwerte. Knoten ohne Position bleiben räumlich ungeprüft. Ohne passende Vermutung bleibt eine Lücke. In der Hop-Karte ruhen Liveblitze und andere Stationsmarker, bis die Hop-Ansicht geschlossen wird. Direktrouten werden nicht als empfangener Weg gezeichnet.','Grüne Blitze folgen dem Empfangspfad. Gelbe TX-Blitze laufen von Empfänger aus als Sendeeffekt in Gegenrichtung entlang des bekannten Pfads; sie belegen keinen Empfang bei anderen Stationen. Die Geschwindigkeit des Blitzes ist ein Darstellungseffekt, keine Laufzeitmessung. Verschlüsselte Nachrichten bleiben verschlüsselt.','Heartbeats kommen alle fünf Sekunden. Ab 20 Sekunden ohne Heartbeat wird die Verbindung als gestört angezeigt. Der RAM-Puffer im RAK hält 64 Pakete; Überläufe und Sequenzlücken sind sichtbar. Das Webboard speichert höchstens sieben Tage und ungefähr 100.000 Pakete.','Pause hält nur die Anzeige an. Empfang und Speicherung laufen weiter. Kartenkacheln kommen von OpenStreetMap; dafür benötigt der Browser Internetzugang.'])$('detailbody').append(el('p','',text));};
 $('maphint').onclick=()=>{showDialog('Pfadzuordnung');$('detailbody').append(el('p','','Auswertung der RX-Flood-Pfade unter den letzten 60 gespeicherten Paketen. Wiederholte Kürzel werden mitgezählt; Aktualisierung alle 30 Sekunden.'),el('p','',`${coverage.resolved||0} von ${coverage.total||0} Pfadkürzeln regional mit Position zugeordnet; ${coverage.ambiguous||0} mehrdeutig.`));for(const m of coverage.missing||[])$('detailbody').append(el('p','',m.hash+' · '+m.count+'× · Position oder Knoten unbekannt'));$('detailbody').append(el('p','','Die Karte zeigt im gewählten Zeitraum empfangene Knoteninfos und eindeutige Hops eurer RX-Flood-Pfade. Empfänger bleibt als eigener Standort sichtbar. Kurze Hashes können kollidieren; auch eine eindeutige Katalogzuordnung ist kein Beweis für den tatsächlichen Funkweg.'));};
 $('period').onchange=()=>{clearPacketHops();loadState().catch(showError);};
 for(const btn of document.querySelectorAll('[data-dir]'))btn.onclick=()=>{direction=btn.dataset.dir;for(const b of document.querySelectorAll('[data-dir]'))b.classList.toggle('selected',b===btn);refreshHistory().catch(showError);};
@@ -135,7 +250,7 @@ function setMotionLabel(){$('motion').textContent=motion?'Animation an':'Animati
 function noise(n){const x=Math.sin(n*127.1+311.7)*43758.5453;return x-Math.floor(x);}
 // Pro Bildschirmbild kurzlebige Blitze zeichnen. Verlauf und Geschwindigkeit
 // sind Gestaltung; unbekannte Strecken werden dadurch nicht ergänzt.
-function draw(now){ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,width,height);effects=effects.filter(e=>now-e.t<3500);if(motion&&!paused&&!document.hidden){for(const e of effects){const age=(now-e.t)/1000,p=e.p,color=p.direction==='rx'?'104,226,195':'244,189,106',fade=Math.max(0,1-age/3.5);if(receiver){const c=map.latLngToContainerPoint([receiver.lat,receiver.lon]);ctx.beginPath();ctx.arc(c.x,c.y,10+age*18,0,Math.PI*2);ctx.strokeStyle=`rgba(${color},${fade*.55})`;ctx.lineWidth=1.5;ctx.stroke();}const segments=animationSegments(p);for(let si=0;si<segments.length;si++){const s=segments[si],a=map.latLngToContainerPoint(s.from),b=map.latLngToContainerPoint(s.to),dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy);if(len<2)continue;const progress=Math.min(1,age/.9),steps=Math.max(2,Math.min(60,Math.ceil(len/9)));const pts=[a];for(let j=1;j<=steps;j++){const t=j/steps;if(t>progress)break;const amp=(noise(p.id*19+si*13+j)-.5)*9*Math.sin(Math.PI*t);pts.push({x:a.x+dx*t-dy/len*amp,y:a.y+dy*t+dx/len*amp});}for(const [w,alpha]of [[7,.12],[2,.75]]){ctx.beginPath();ctx.moveTo(a.x,a.y);for(const q of pts)ctx.lineTo(q.x,q.y);ctx.lineWidth=w;ctx.strokeStyle=`rgba(${color},${fade*alpha})`;ctx.setLineDash(s.probable&&age>1.3?[4,4]:[]);ctx.stroke();}ctx.setLineDash([]);if(age<.9){ctx.beginPath();ctx.arc(a.x+dx*progress,a.y+dy*progress,2.7,0,Math.PI*2);ctx.fillStyle='#edfff9';ctx.shadowColor=`rgb(${color})`;ctx.shadowBlur=12;ctx.fill();ctx.shadowBlur=0;}}}}requestAnimationFrame(draw);}
+function draw(now){ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,width,height);effects=effects.filter(e=>now-e.t<3500);if(motion&&!paused&&!document.hidden&&!hopFocusActive()){for(const e of effects){const age=(now-e.t)/1000,p=e.p,color=p.direction==='rx'?'104,226,195':'244,189,106',fade=Math.max(0,1-age/3.5);if(receiver){const c=map.latLngToContainerPoint([receiver.lat,receiver.lon]);ctx.beginPath();ctx.arc(c.x,c.y,10+age*18,0,Math.PI*2);ctx.strokeStyle=`rgba(${color},${fade*.55})`;ctx.lineWidth=1.5;ctx.stroke();}const segments=animationSegments(p);for(let si=0;si<segments.length;si++){const s=segments[si],segmentColor=s.assumed?'244,189,106':color,a=map.latLngToContainerPoint(s.from),b=map.latLngToContainerPoint(s.to),dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy);if(len<2)continue;const progress=Math.min(1,age/.9),steps=Math.max(2,Math.min(60,Math.ceil(len/9)));const pts=[a];for(let j=1;j<=steps;j++){const t=j/steps;if(t>progress)break;const amp=(noise(p.id*19+si*13+j)-.5)*9*Math.sin(Math.PI*t);pts.push({x:a.x+dx*t-dy/len*amp,y:a.y+dy*t+dx/len*amp});}for(const [w,alpha]of [[7,.12],[2,.75]]){ctx.beginPath();ctx.moveTo(a.x,a.y);for(const q of pts)ctx.lineTo(q.x,q.y);ctx.lineWidth=w;ctx.strokeStyle=`rgba(${segmentColor},${fade*alpha})`;ctx.setLineDash(s.probable&&age>1.3?[4,4]:[]);ctx.stroke();}ctx.setLineDash([]);if(age<.9){ctx.beginPath();ctx.arc(a.x+dx*progress,a.y+dy*progress,2.7,0,Math.PI*2);ctx.fillStyle='#edfff9';ctx.shadowColor=`rgb(${segmentColor})`;ctx.shadowBlur=12;ctx.fill();ctx.shadowBlur=0;}}}}requestAnimationFrame(draw);}
 requestAnimationFrame(draw);
 (async()=>{try{await loadState();}catch(e){showError(e);}connect();})();
 setInterval(async()=>{try{const period=$('period').value;const d=await api('state?period='+period);if(period!==$('period').value)return;if(!receiver)map.setView([d.receiver.lat,d.receiver.lon],10);receiver=d.receiver;coverage=d.coverage||{};neighbors=d.neighbors||[];$('neighborcount').textContent=neighbors.length;counts=d.counts_hour;stored=d.stored;renderNodes(d.nodes);updateStatus(d.status);}catch(e){showError(e);}},30000);
