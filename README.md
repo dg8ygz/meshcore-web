@@ -193,9 +193,9 @@ Für den Browsertest müssen Node.js, Playwright samt Chromium und die Python-
 Abhängigkeiten installiert sein. `TEST_SCREENSHOT_DIR` speichert optionale Bilder.
 Der Wrapper beendet seinen Testserver und entfernt seine temporäre Datenbank.
 
-## Gruppennachrichten
+## Chat · Gruppennachrichten
 
-`/groups` zeigt ausschließlich eigene Gruppenpakete (Typ 5), zusammengefasst
+Der Navigationslink **Chat** führt auf `/groups`. Die Seite zeigt ausschließlich eigene Gruppenpakete (Typ 5), zusammengefasst
 nach Paketkennung. Zeit-/Richtungsfilter, RX-/TX-Kopien, Funkwerte, Paketdetails
 und begrenztes Nachladen sind verfügbar. Die Kanalkennung ist nur ein Byte und
 kein eindeutiger Kanalname. Public wird mit dem dokumentierten öffentlichen
