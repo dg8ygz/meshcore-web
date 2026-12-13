@@ -1,0 +1,249 @@
+# HTTP-API
+
+Die API liefert die Daten des eigenen Collectors als JSON und Liveereignisse
+als **Server-Sent Events (SSE)**. Sie benötigt keinen Zugriff auf den Funkempfänger.
+
+- Öffentliche Instanz: **https://hamnet-bielefeld.de/meshcore/api**
+- Eigene Installation hinter dem mitgelieferten Proxy: `/meshcore/api`
+- Backend direkt: `http://127.0.0.1:8765/api`
+
+Die API hat keine eigene Anmeldung und keine Versionsnummer im URL-Pfad.
+Ein Betreiber kann den Zugriff am Proxy schützen. Zusätzliche Antwortfelder
+sollten Clients ignorieren. Fremde Browser-Webseiten erhalten keine CORS-Freigabe;
+serverseitige Clients und `curl` können die öffentliche Instanz abrufen.
+
+## Schnellstart
+
+```sh
+API_BASE='https://hamnet-bielefeld.de/meshcore/api'
+curl -fsS "$API_BASE/state"
+curl -N "$API_BASE/events"
+```
+
+Der zweite Aufruf bleibt offen; mit Strg+C beenden. Das ist kein MQTT oder
+WebSocket. Der separate Geräteport TCP 5001 liefert **NDJSON vom RAK an genau
+einen zugelassenen Collector**; er ist nicht die öffentliche HTTP-API.
+Das Geräteprotokoll ist in der [README](README.md#voraussetzung-telemetriestream)
+und unter [Firmware](firmware/rak4631/README.md) beschrieben.
+
+## Limit: 5 Anfragen je 10 Sekunden und IP
+
+Alle `/api`- und `/api/*`-Anfragen teilen ein gleitendes Zehn-Sekunden-Fenster:
+maximal fünf zugelassene Anfragen je Client-IP, unabhängig von Endpunkt,
+HTTP-Methode oder Query-Parametern. Auch fehlgeschlagene zugelassene Aufrufe zählen.
+HTML, JavaScript, CSS und Kartenkacheln zählen nicht zu diesem API-Limit.
+
+Eine SSE-Verbindung zählt beim Aufbau einmal. Ihre laufenden Ereignisse zählen
+nicht einzeln. Eine Wiederverbindung zählt erneut. Mehrere Nutzer hinter
+derselben öffentlichen NAT-Adresse teilen sich das Kontingent.
+
+Bei Überschreitung kommt **HTTP 429**, zum Beispiel:
+
+```http
+HTTP/1.1 429 Too Many Requests
+Retry-After: 7
+Cache-Control: no-store
+Content-Type: application/json
+```
+
+```json
+{"error":"rate_limit_exceeded","message":"Maximal 5 API-Anfragen pro 10 Sekunden je IP-Adresse.","retry_after":7}
+```
+
+`Retry-After` und `retry_after` nennen die Wartezeit in Sekunden. Abgewiesene
+Anfragen verlängern die Sperrfrist nicht. Reguläre JSON-Antworten enthalten
+`X-RateLimit-Limit`, `X-RateLimit-Remaining` und `X-RateLimit-Window`.
+Für häufige Aktualisierungen SSE verwenden; bei `429` erst nach der Wartezeit
+neu anfragen. Die Weboberfläche berücksichtigt diese Frist automatisch.
+
+**Proxy-Konfiguration:** `MESHCORE_TRUSTED_PROXIES` enthält eine kommaseparierte
+Liste exakter Proxy-IP-Adressen, standardmäßig `127.0.0.1,::1`. Bei mehreren
+Proxy-Stufen deren Adressen ergänzen. `X-Forwarded-For` wird nur von diesen
+Proxys und von rechts nach links bis zum ersten nicht als Proxy freigegebenen Absender ausgewertet.
+Ein beliebiger Client darf seine Identität nicht durch eigene Header ersetzen.
+Das Kontingent liegt im RAM des einzelnen Backend-Prozesses und beginnt bei
+einem Dienstneustart neu; mehrere Backend-Prozesse würden einen gemeinsamen
+Limiter benötigen.
+
+## Endpunkte
+
+Die Pfade gelten relativ zu `API_BASE`:
+
+| Methode | Pfad | Inhalt |
+| --- | --- | --- |
+| GET | `/state` | Empfängerstatus, sichtbare Knoten, jüngste Pakete und Zähler |
+| GET | `/packets` | Gefilterte Paketliste, ohne Rohpakete |
+| GET | `/packet/{id}` | Einzelpaket einschließlich Rohdaten und Hop-Kandidaten |
+| GET | `/activity` | Heatmap-Strecken, Nachbarn und SNR/RSSI-Auswertung |
+| GET | `/groups` | Zusammengefasste Gruppennachrichten und Kanalzähler |
+| GET | `/events` | Dauerhafter SSE-Ereignisstrom |
+| GET | `/hop-captcha` | Captcha für eine gemeinsame Anzeige-Vermutung |
+| GET | `/hop-captcha/{id}.svg` | Captcha-Bild, benötigt dasselbe Session-Cookie |
+| POST | `/hop-preferences` | Anzeige-Vermutung nach Captcha speichern oder entfernen |
+
+Die API bietet keine Befehle zum Funksenden, Flashen oder Ändern der
+Gerätekonfiguration.
+
+## Filter, Zeitangaben und Grenzen
+
+`period=hour|day|week|all`, Standard `hour`; `direction=all|rx|tx`, Standard `all`.
+Die Richtungswahl gibt es bei `/packets` und `/groups`.
+`all` bedeutet die verfügbare Historie, nicht unbegrenzte Aufbewahrung:
+höchstens sieben Tage beziehungsweise ungefähr 100.000 Paketkopien.
+
+Collector-Zeitangaben sind Unix-Sekunden, teils mit Nachkommastellen.
+`received_at`, `first_seen` und `last_seen` sind für die zeitliche Einordnung
+maßgeblich. `device_ts` ist die möglicherweise unsynchronisierte Empfängeruhr;
+`device_time_status` kennzeichnet sie mit `unset`, `fallback` oder
+`unverified` gemäß aktuellem Antwortformat. `uptime_ms` sind Millisekunden.
+RSSI steht in dBm, SNR in dB; `null` bedeutet keinen Messwert.
+
+### Status: `/state?period=hour`
+
+Antwortfelder: `status`, `receiver`, `nodes`, `packets`, `counts_hour`,
+`stored`, `coverage`, `neighbors`.
+
+- `status.connected`: TCP-Verbindung zum RAK besteht.
+- `status.healthy`: verbunden und Heartbeat jünger als 20 Sekunden.
+- `status.last_heartbeat`, `last_packet`, `server_time`: Zeitbasis und letzte Daten.
+- `status.heartbeat`: letzte Gerätemeldung inklusive Boot-ID, Sequenz und Pufferverlusten;
+  Stream3 ergänzt `watchdog` und `reset_reason` (`2` = Hardware-Watchdog).
+- `status.collector_watchdog`: Aktivierung, Stillstand, Neustartzähler und letzter Anlass.
+- `status.radio`: Airtime-Auswertung; `stale`/`error` beachten, Prozentwerte können `null` sein.
+
+`period` beeinflusst die sichtbaren Knoten/Nachbarn. `packets` enthält immer
+höchstens die 60 jüngsten Archivpakete; `counts_hour` bleibt auf die letzte Stunde
+bezogen. Für eine zeitlich gefilterte Paketliste `/packets` nutzen.
+
+### Pakete: `/packets?period=day&direction=rx&limit=100`
+
+Antwort: `{"packets":[...]}`; neueste ID zuerst. Standardlimit 100, Maximum 300;
+ganzzahlige Limits werden auf 1–300 begrenzt. Es gibt hier keinen Seiten-Cursor.
+
+Wichtige Paketfelder: `id`, `received_at`, `direction`, `kind`, `label`, `seq`,
+`boot`, `device_ts`, `device_time_status`, `rssi`, `snr`, `path`, `packet_hash`,
+`route_info`, `display_route`.
+
+`GET /packet/123` liefert das Detail direkt als Objekt, zusätzlich mit `raw`
+(Hexdaten) und gegebenenfalls `display_route.hops[].nearby_candidates`.
+Die ID stammt aus der Paketliste; fehlende oder ungültige IDs ergeben `404`.
+`route_info` enthält die ursprüngliche Zuordnung, `display_route` zusätzlich
+gekennzeichnete Anzeige-Vermutungen. Kurze Hop-Hashes beweisen keine Identität.
+
+### Heatmap/SNR: `/activity?period=day`
+
+Antwortfelder: `receiver`, `period`, `generated_at`, `radius_km`, `rx_packets`,
+`mapped_packets`, `observed_nodes`, `edge_count`, `max_count`, `edges`, `neighbors`.
+`edges` enthält höchstens 300 Strecken mit `from`, `to`, `count`, `last_seen`,
+`probable`; `edge_count` nennt die ungekürzte Anzahl. Ergebnisse werden 30 Sekunden
+gecacht. Bei dieser Auswertung entspricht `all` dem Sieben-Tage-Zeitraum.
+
+Nachbarn enthalten, soweit vorhanden, `snr_avg/min/max/last/samples` und
+entsprechende `rssi_*`-Felder. SNR/RSSI gelten ausschließlich für den letzten
+empfangenen Hop zum eigenen Empfänger. Wiederholte RX-Kopien zählen als weitere
+Beobachtungen; TX und manuelle Anzeige-Vermutungen verändern diese Statistik nicht.
+
+### Chat: `/groups`
+
+Zusätzlich zu `period` und `direction`:
+
+| Parameter | Standard | Bedeutung |
+| --- | --- | --- |
+| `channel` | leer | Alle Gruppen; alternativ exakter Name aus `public_channels` |
+| `show_encrypted` | `0` | `1` zeigt auch nicht lesbare Nachrichten |
+| `limit` | `50` | 1–100 unterschiedliche Nachrichten |
+| `snapshot` | aktuelle größte Paket-ID | Obere ID-Grenze für weitere Seiten |
+| `before` | keine Begrenzung | Exklusiver Cursor aus `next_before` |
+
+```sh
+curl -fsS --get "$API_BASE/groups" \
+  --data-urlencode 'period=day' --data-urlencode 'channel=#nrw' \
+  --data-urlencode 'limit=20'
+```
+
+Das `#` muss URL-kodiert sein (`%23`); sonst interpretiert der Client es als Fragment.
+`Public` und `#public` sind unterschiedliche Kanäle. Ungültige Gruppenfilter,
+unbekannte Kanäle oder Limits außerhalb des Bereichs ergeben `400`.
+
+Antwortfelder: `messages`, `total_messages`, `total_copies`, `snapshot`,
+`next_before`, `show_encrypted`, `channel`, `public_channels`, `group_counts`,
+`all_groups_total`, `healthy`.
+
+Nachrichten enthalten `last_id`, `hash`, `first_seen`, `last_seen`, `copies`,
+`rx`, `tx`, `status`, `channel`, `sender`, `text`, `sent_at`, `rssi`, `snr`, `hops`.
+`status` ist `decoded`, `encrypted` oder `invalid`. `sender` und `sent_at` sind
+unbestätigte Angaben aus dem Nachrichtentext. Nur eingerichtete öffentliche Kanäle
+werden dekodiert; unbekannte Inhalte bleiben unlesbar.
+
+Für die nächste Seite dieselben Filter und `snapshot` mitsenden und
+`before=next_before` setzen. Bei `next_before=null` endet die Liste.
+Der Snapshot fixiert die obere ID-Grenze; relative Zeitfilter laufen weiter.
+`group_counts` zählt unterschiedliche Nachrichten aller Kanäle im Filterzeitraum,
+unabhängig von gewähltem Kanal und Seite. `total_*` bezieht sich auf die gewählte
+Gruppe. Unbekannte verschlüsselte Nachrichten können in `all_groups_total`
+enthalten sein, ohne einem bekannten Kanal zugerechnet zu werden.
+
+### Live: `/events`
+
+Antworttyp `text/event-stream`. Jede Nachricht besteht aus `event:` und
+`data:` mit JSON, abgeschlossen durch eine Leerzeile.
+
+| Ereignis | Daten / Verhalten des Clients |
+| --- | --- |
+| `status` | Statusobjekt wie `state.status`; sofort beim Verbinden und danach regelmäßig |
+| `packet` | Neues Paket wie in `/packets`, ohne `raw` |
+| `nodes` | Aktualisierte sichtbare Knotenliste |
+| `route_preferences` | Neue `revision`; betroffene Paketdetails neu laden |
+| `resync` | `{}`; Zustand/Historie neu abrufen, da Ereignisse verpasst wurden |
+
+```javascript
+const stream = new EventSource('/meshcore/api/events');
+stream.addEventListener('packet', event => console.log(JSON.parse(event.data)));
+stream.addEventListener('resync', () => { /* Zustand mit GET /api/state neu laden */ });
+```
+
+Maximal 50 gleichzeitige Streams, je Verbindung 64 gepufferte Ereignisse.
+Es gibt keinen Replay-Cursor und keine Unterstützung für `Last-Event-ID`.
+Nach Unterbrechungen den Zustand neu laden; ein SSE-Reconnect allein füllt keine
+Historienlücke. Der Proxy darf `text/event-stream` nicht komprimieren/puffern.
+
+### Anzeige-Vermutungen ändern
+
+Diese drei Endpunkte werden von der Kartenoberfläche benutzt. Ein Captcha ist
+keine Benutzeranmeldung. Die Änderung gilt gemeinsam für alle Besucher.
+
+1. Paketdetail laden und einen Hop mit `editable=true` auswählen.
+2. `GET /hop-captcha`: liefert `id`, `image`, `expires_seconds` (180) und setzt
+   `meshcore-edit-session`. `image` ist relativ zur Webboard-Basis, nicht zur API-Basis.
+3. Bild mit demselben Cookie laden und Captcha manuell beantworten.
+4. `POST /hop-preferences`, Content-Type `application/json`, Header
+   `X-MeshCore-Edit: 1`, dasselbe Cookie. JSON-Felder: `packet_id` (Integer),
+   `hop_index` (nullbasierter Integer), `node_id` (64-stellige Großbuchstaben-Hex-ID
+   aus `nearby_candidates` oder `null` für Automatik), `revision` aus
+   `preference_revision`, `captcha_id`, `captcha_answer` (Zeichenfolge).
+
+Erfolg: `saved`, neue `revision`, `scope`. Bei `409` Detail und Revision neu laden;
+bei falschem/verbrauchtem/abgelaufenem Captcha (`403`) ein neues Captcha holen.
+Der Cookie-Pfad ist auf `/meshcore/` ausgelegt. Eine Änderung betrifft nur die
+Anzeige-Vermutung für dieses Kürzel beim Bezugsknoten, nicht das Funkarchiv.
+
+## Fehler
+
+`400` ungültige Eingabe, `403` Captcha/Änderungsanforderung abgelehnt,
+`404` Paket/Captcha fehlt, `409` veraltete Revision, `413` JSON größer als 1 KiB,
+`429` API-Limit oder Captcha-Limit, `503` zu viele SSE-Verbindungen.
+Nur das allgemeine API-Limit garantiert den oben beschriebenen JSON-Fehler und
+`Retry-After`; andere Fehlermeldungen können Klartext sein. HTTP-Status prüfen,
+bevor eine Fehlerantwort als JSON gelesen wird.
+
+## Prüfung
+
+```sh
+.venv/bin/python -m unittest discover -s tests -q
+node tests/api_client_browser.cjs
+```
+
+Der Browsertest benötigt Playwright mit Chromium. Er prüft die Wartezeit nach
+`429`, zusammengefasste parallele Lesezugriffe, POST-Wiederholungen und das
+Captcha-Bild. Netzwerkfehler lösen keine automatische POST-Wiederholung aus.
+Die Python-Tests prüfen Zeitfenster, parallele Zugriffe und Proxy-Adressen.

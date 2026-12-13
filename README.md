@@ -4,6 +4,15 @@ Webboard für den Paketstream eines eigenen MeshCore-Empfängers: Livekarte mit
 animierten Funkpfaden, Verkehrs-Heatmap, SNR-Karte und Paketarchiv mit Zeitfiltern.
 Python/aiohttp, SQLite und Leaflet; kein Frontend-Build nötig.
 
+## API
+
+**[API-Dokumentation: Endpunkte, Parameter und Beispiele](API.md)**
+
+Öffentlich: `https://hamnet-bielefeld.de/meshcore/api` · JSON-Abfragen und
+Live-Paketstream über SSE. **Maximal 5 Anfragen pro 10 Sekunden je Client-IP**;
+bei Überschreitung HTTP `429` mit `Retry-After`. Laufende SSE-Ereignisse zählen
+nicht einzeln. Zugriff auf den RAK oder dessen Geräteport ist dafür nicht nötig.
+
 ## Funktionen
 
 - RX/TX-Paketliste, Rohpakete im Detail und Zeitfilter Stunde/Tag/Woche/komplett.

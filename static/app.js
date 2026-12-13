@@ -54,7 +54,7 @@ function pathText(p){const hops=displayRoute(p).hops||[];if(!hops.length)return 
 // Die Paketliste neu zeichnen; ein Klick lädt das zugehörige Detail.
 function renderFeed(){const feed=$('feed');feed.replaceChildren();if(!packets.length){const empty=el('div','empty','Noch keine Pakete in dieser Auswahl.');empty.append(el('small','','Empfang und Speicherung laufen auch bei pausierter Anzeige weiter.'));feed.append(empty);}for(const p of packets.slice(0,100)){const card=el('button','packet');card.type='button';const top=el('div','packet-top');top.append(el('span','direction '+p.direction,p.direction.toUpperCase()),el('span','packet-type',p.label),el('time','packet-time',clock.format(new Date(p.received_at*1000))));const path=el('div','packet-path',pathText(p));path.title=path.textContent;const signal=el('div','packet-signal');signal.append(el('span','',p.rssi===null?'AUSGESENDET':Math.round(p.rssi)+' dBm'),el('span','',p.snr===null?'':p.snr.toFixed(1)+' dB SNR'),el('span','',p.path?.length?p.path.length+' Pfadkürzel':'ohne Pfadkürzel'));card.append(top,path,signal);card.addEventListener('click',()=>showPacket(p.id));feed.append(card);}$('feedcount').textContent=packets.length;}
 // Eine Datenabfrage an denselben Webserver senden und Fehler erkennen.
-async function api(path){const r=await fetch('api/'+path,{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}
+async function api(path){const r=await meshApiFetch('api/'+path,{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}
 // Die passende Historie laden. Eine ältere, langsame Antwort
 // darf eine inzwischen neu gewählte Ansicht nicht überschreiben.
 async function refreshHistory(){const token=++generation;const d=await api('packets?limit=100&period='+$('period').value+'&direction='+direction);if(token!==generation)return;packets=d.packets;renderFeed();renderNodes(nodes.filter(n=>!n.display_hypothesis));}
@@ -64,7 +64,9 @@ async function loadState(){const period=$('period').value;const d=await api('sta
 function onPacket(p){stored++;counts[p.direction]=(counts[p.direction]||0)+1;status.last_packet=p.received_at;updateCounts();if(paused)return;if(direction==='all'||p.direction===direction){packets=[p,...packets.filter(x=>x.id!==p.id)].slice(0,100);renderFeed();}if(motion&&!document.hidden&&!hopFocusActive()){effects.push({p,t:performance.now()});effects=effects.slice(-40);}}
 // Den SSE-Ereignisstrom öffnen. Nach Wiederverbindung den Zustand neu laden,
 // damit während der Unterbrechung verpasste Ereignisse nicht unbemerkt fehlen.
-function connect(){eventSource=new EventSource('api/events');eventSource.addEventListener('packet',e=>onPacket(JSON.parse(e.data)));eventSource.addEventListener('route_preferences',()=>{effects=[];loadState().catch(showError);if(!$('packetmap').hidden&&packetView){const id=packetView.id;api('packet/'+id).then(p=>{if(packetView?.id===id&&!$('packetmap').hidden)showPacketHops(p);}).catch(showError);}});eventSource.addEventListener('nodes',()=>loadState().catch(showError));eventSource.addEventListener('status',e=>updateStatus(JSON.parse(e.data)));eventSource.addEventListener('resync',()=>loadState().catch(showError));eventSource.onopen=()=>loadState().catch(showError);eventSource.onerror=()=>updateStatus({...status,healthy:false,connected:false,error:'Webverbindung unterbrochen'});}
+let stateRefreshTimer=null;
+function scheduleState(){if(stateRefreshTimer)return;stateRefreshTimer=setTimeout(()=>{stateRefreshTimer=null;loadState().catch(showError);},10000);}
+function connect(){eventSource=new EventSource('api/events');eventSource.addEventListener('packet',e=>onPacket(JSON.parse(e.data)));eventSource.addEventListener('route_preferences',()=>{effects=[];loadState().catch(showError);if(!$('packetmap').hidden&&packetView){const id=packetView.id;api('packet/'+id).then(p=>{if(packetView?.id===id&&!$('packetmap').hidden)showPacketHops(p);}).catch(showError);}});eventSource.addEventListener('nodes',()=>scheduleState());eventSource.addEventListener('status',e=>updateStatus(JSON.parse(e.data)));eventSource.addEventListener('resync',()=>loadState().catch(showError));let opened=false;eventSource.onopen=()=>{if(opened)scheduleState();opened=true;};eventSource.onerror=()=>updateStatus({...status,healthy:false,connected:false,error:'Webverbindung unterbrochen'});}
 // Eine gestörte Verbindung sichtbar melden, statt Livebetrieb vorzutäuschen.
 function showError(e){updateStatus({...status,connected:false,healthy:false,error:String(e)});$('offline').textContent='Die Liveverbindung ist unterbrochen. Automatischer Neuversuch …';}
 // Ein Detailfenster leeren, beschriften und öffnen.
@@ -204,14 +206,14 @@ function renderHopCandidates(p){
    form.append(caption,img,label,submit,reload,feedback);savebox.append(form);
    async function loadCaptcha(force=false){
     submit.disabled=true;reload.disabled=true;
-    try{if(force||!captcha)captcha=await api('hop-captcha');if(!form.isConnected)return;img.src=captcha.image;answer.value='';submit.disabled=false;}
+    try{if(force||!captcha)captcha=await api('hop-captcha');if(!form.isConnected)return;await meshApiImage(img,captcha.image);if(!form.isConnected)return;answer.value='';submit.disabled=false;}
     catch(e){feedback.textContent='Captcha nicht verfügbar: '+e.message;}finally{reload.disabled=false;}
    }
    reload.onclick=()=>loadCaptcha(true);
    form.onsubmit=async e=>{
     e.preventDefault();if(!captcha)return;submit.disabled=true;reload.disabled=true;feedback.textContent='Speichere …';
     try{
-     const response=await fetch('api/hop-preferences',{method:'POST',headers:{'Content-Type':'application/json','X-MeshCore-Edit':'1'},body:JSON.stringify({packet_id:p.id,hop_index:i,node_id:nodeId,revision:h.preference_revision,captcha_id:captcha.id,captcha_answer:answer.value})});
+     const response=await meshApiFetch('api/hop-preferences',{method:'POST',headers:{'Content-Type':'application/json','X-MeshCore-Edit':'1'},body:JSON.stringify({packet_id:p.id,hop_index:i,node_id:nodeId,revision:h.preference_revision,captcha_id:captcha.id,captcha_answer:answer.value})});
      captcha=null;if(!response.ok)throw Error(await response.text());
      const result=await response.json();view.choices.clear();await showPacket(p.id);await loadState();
      if($('detail').open&&$('detailtitle').textContent==='Paket #'+p.id){const note=el('p','hop-success','Dauerhaft gespeichert: '+result.scope);note.setAttribute('role','status');$('detailbody').prepend(note);}

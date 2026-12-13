@@ -29,6 +29,7 @@ from hop_preferences import Preferences, Captchas, infer_route
 import reference
 from groups import groups_api
 from collector_watchdog import CollectorWatchdog
+from api_limits import api_limit_middleware
 from activity import Activity
 from radio_stats import RadioStats
 from pathlib import Path
@@ -468,7 +469,7 @@ async def lifecycle(app):
 # Webadressen mit den passenden Lesefunktionen verbinden.
 # Der Dienst lauscht lokal; Apache stellt ihn unter /meshcore/ bereit.
 def create_app():
-    app=web.Application(client_max_size=1024)
+    app=web.Application(client_max_size=1024,middlewares=[api_limit_middleware()])
     app['captchas']=Captchas()
     app.cleanup_ctx.append(lifecycle)
     app.router.add_get('/',index)
