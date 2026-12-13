@@ -30,7 +30,8 @@ Der Collector erwartet **NDJSON über TCP**, üblicherweise Port 5001. Das ist
 kein MQTT-Client und keine Standard-MeshCore-USB-Companion-Schnittstelle.
 Die eingesetzte Firmware muss diesen Stream bereitstellen. Der passende
 RAK4631-/RAK13800-Quellpatch, Bauskript und Anleitung stehen unter
-[firmware/rak4631](firmware/rak4631/README.md). Flashdateien und vollständiger
+[firmware/rak4631](firmware/rak4631/README.md). Der aktuelle Patch baut Stream3
+mit Watchdog. Ältere Flashdateien ohne Watchdog und deren vollständiger
 Quellstand stehen beim Release [rak-stream2-public1](https://github.com/dg8ygz/meshcore-web/releases/tag/rak-stream2-public1). Gerätesicherungen und
 private Identitätsschlüssel sind nicht enthalten.
 
@@ -222,3 +223,42 @@ und sortiert absteigend danach (bei Gleichstand alphabetisch). Die Zahlen
 berücksichtigen Zeitraum und RX/TX-Auswahl, bleiben aber unabhängig von der
 ausgewählten Gruppe und der geladenen Seite. Kanäle ohne Treffer stehen unten
 mit 0; „Alle Gruppen“ bleibt als Rücksetzoption oben.
+
+
+## Watchdogs und Collector-Ausfall vom 13.12.2026
+
+Der Ausfall um 07:55 Uhr entstand beim manuellen SQLite-WAL-Checkpoint:
+Eine gleichzeitig laufende Chat-Abfrage hielt einen Lesecursor offen.
+`database table is locked` beendete bislang den Collector. Ein blockierter
+Checkpoint wird jetzt verschoben; unerwartete Collectorfehler werden protokolliert
+und lösen einen neuen Verbindungsversuch aus.
+
+- **RAK / Stream3:** Hardware-Watchdog erst ab der ersten erlaubten TCP-5001-
+  Verbindung. 300 Sekunden ohne bestätigte Übertragung lösen einen Gerätereset
+  aus, auch bei festhängender Hauptschleife. Heartbeats zählen als Daten;
+  Funkstille allein löst keinen Reset aus. Wiederverbindungen verlängern die
+  Frist nicht. Nach einem Reset bleibt er bis zur nächsten Verbindung inaktiv.
+- **Collector:** Erst nach der ersten Verbindung aktiv. Mehr als 300 Sekunden
+  ohne gültige Streamdaten starten die Empfangsschleife neu. Ein unerwartetes
+  Ende der Schleife wird sofort erkannt. Die Frist verwendet eine monotone Uhr.
+- **Prozess:** systemd erwartet alle fünf Sekunden ein Lebenszeichen des
+  Supervisors; nach 45 Sekunden ohne Lebenszeichen startet es den Dienst neu.
+  Diese Prozessüberwachung läuft auch ohne RAK-Verbindung.
+
+`/api/state` zeigt `status.collector_watchdog` mit Aktivierung, Stillstand und
+Neustartzähler sowie `status.heartbeat.watchdog` und `reset_reason` vom RAK.
+Ein Reset betrifft den RAK bzw. den Collector-Dienst, niemals die VM.
+Datenbank und Gerätekonfiguration bleiben erhalten; während Ausfällen können
+Funkpakete über den begrenzten Ringpuffer hinaus verloren gehen.
+
+Tests: `python -m unittest discover -s tests -q`; Firmware-Watchdog-Hosttest:
+`c++ -std=c++11 -Ifirmware/rak4631/tests -Ibuild/rak4631-custom/examples/simple_repeater firmware/rak4631/tests/test_watchdog.cpp -o /tmp/test-watchdog && /tmp/test-watchdog`.
+
+
+Abnahme am 13.12.2026: 87 Python-Tests einschließlich SQLite-Sperre und echter
+lokaler TCP-Wiederverbindung erfolgreich. Beide Firmware-Hosttests und beide
+Firmware-Builds bestanden. RAK-Gerätetest mit 325 Sekunden getrenntem Collector:
+Watchdog-Resetgrund `2`, neue Boot-ID, danach wieder Funkempfang. systemd-Neustart
+mit absichtlich ausbleibender Prozessmeldung in isoliertem Testdienst nachgewiesen.
+
+Nachkontrolle: 41 abgefragte Gerätekonfigurationsfelder und private Identität unverändert; SQLite `quick_check` meldet `ok`. USB-Wartungszugang nach erneuter Anmeldung wieder geprüft.

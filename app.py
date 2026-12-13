@@ -28,6 +28,7 @@ import secrets
 from hop_preferences import Preferences, Captchas, infer_route
 import reference
 from groups import groups_api
+from collector_watchdog import CollectorWatchdog
 from activity import Activity
 from radio_stats import RadioStats
 from pathlib import Path
@@ -88,6 +89,7 @@ class Board:
         self.preferences=Preferences(self.db);self.display_cache=OrderedDict()
         self.nodes={r['id']:json.loads(r['data']) for r in self.db.execute('SELECT * FROM nodes')}
         self.nodes[NODE_ID]={'id':NODE_ID,'name':os.environ.get('RAK_NODE_NAME','Mein MeshCore'),'lat':float(os.environ.get('RAK_LAT','52')),'lon':float(os.environ.get('RAK_LON','8')),'role':2,'verified':True,'source':'local','last_seen':time.time()}
+        self.watchdog=CollectorWatchdog()
         self.listeners=set(); self.connected=False; self.last_frame=0; self.last_heartbeat=0; self.last_packet=0
         self.heartbeat={}; self.error='Verbindung wird aufgebaut';self.gaps=0;self.duplicates=0;self.invalid=0;self.boot=None;self.last_seq=None
         latest=self.db.execute('SELECT boot,seq,received FROM packets ORDER BY id DESC LIMIT 1').fetchone()
@@ -223,7 +225,7 @@ class Board:
     # auch das letzte Lebenszeichen muss weniger als 20 Sekunden alt sein.
     def status(self):
         now=time.time();healthy=self.connected and self.last_heartbeat>now-20
-        return {'connected':self.connected,'healthy':healthy,'host':RAK_HOST,'port':RAK_PORT,'last_heartbeat':self.last_heartbeat or None,'last_packet':self.last_packet or None,'error':self.error,'heartbeat':self.heartbeat,'sequence_gaps':self.gaps,'duplicates':self.duplicates,'invalid_frames':self.invalid,'retention_days':RETENTION_DAYS,'max_rows':MAX_ROWS,'server_time':now,'radio':self.radio.status(),'reference':{'name':'MeshCore → DM0MAX','url':reference.OFFICIAL_URL,'count':len(self.catalog),'sources':self.references.status()}}
+        return {'collector_watchdog':self.watchdog.status(),'connected':self.connected,'healthy':healthy,'host':RAK_HOST,'port':RAK_PORT,'last_heartbeat':self.last_heartbeat or None,'last_packet':self.last_packet or None,'error':self.error,'heartbeat':self.heartbeat,'sequence_gaps':self.gaps,'duplicates':self.duplicates,'invalid_frames':self.invalid,'retention_days':RETENTION_DAYS,'max_rows':MAX_ROWS,'server_time':now,'radio':self.radio.status(),'reference':{'name':'MeshCore → DM0MAX','url':reference.OFFICIAL_URL,'count':len(self.catalog),'sources':self.references.status()}}
     # Ein gespeichertes Paket für die Anzeige aufbereiten. Die Route wird
     # mit dem heutigen Knotenwissen neu berechnet, auch bei älteren Archivpaketen.
     def decorate(self,row,raw=False):
@@ -307,7 +309,13 @@ class Board:
         self.observed={k:v for k,v in sorted(self.observed.items(),key=lambda x:-x[1])[:8192] if v>=now-RETENTION_DAYS*86400}
         self.db.execute('DELETE FROM observed_hashes')
         self.db.executemany('INSERT INTO observed_hashes VALUES(?,?)',self.observed.items())
-        self.db.commit();self.db.execute('PRAGMA wal_checkpoint(PASSIVE)')
+        self.db.commit()
+        # An active paginated reader on this connection can lock checkpointing.
+        # SQLite's automatic WAL checkpoint remains enabled; retry next cleanup.
+        try:self.db.execute('PRAGMA wal_checkpoint(PASSIVE)').close()
+        except sqlite3.OperationalError as exc:
+            if (getattr(exc,'sqlite_errorcode',0)&0xff) not in (sqlite3.SQLITE_BUSY,sqlite3.SQLITE_LOCKED):raise
+            log.info('WAL-Checkpoint verschoben: aktiver Datenbankleser')
     # Die Netzwerkverbindung zum RAK lesen. Bei fehlenden Lebenszeichen
     # oder Verbindungsfehlern schließen und nach drei Sekunden erneut verbinden.
     async def collector(self):
@@ -316,11 +324,14 @@ class Board:
             try:
                 reader,writer=await asyncio.wait_for(asyncio.open_connection(RAK_HOST,RAK_PORT,limit=4096),timeout=6)
                 self.connected=True;self.heartbeat={};self.last_heartbeat=0
+                self.watchdog.connected()
                 self.publish('status',self.status());log.info('Stream verbunden: %s:%s',RAK_HOST,RAK_PORT)
                 while True:
                     line=await asyncio.wait_for(reader.readline(),timeout=20)
                     if not line:raise ConnectionError('Stream geschlossen')
-                    try:self.receive(json.loads(line))
+                    try:
+                        self.receive(json.loads(line))
+                        self.watchdog.data()
                     except (ValueError,TypeError,KeyError) as exc:
                         self.invalid+=1;self.error=str(exc)
                         # Identity/format violation requires a fresh authenticated-by-source session.
@@ -330,6 +341,9 @@ class Board:
             except asyncio.CancelledError:raise
             except (OSError,ValueError,asyncio.TimeoutError) as exc:
                 self.error=str(exc) or 'Heartbeat-Timeout';log.warning('Stream getrennt: %s',self.error)
+            except Exception as exc:
+                self.error='Collectorfehler: '+type(exc).__name__
+                log.exception('Collectorfehler; neuer Verbindungsversuch folgt')
             finally:
                 self.connected=False;self.publish('status',self.status())
                 if writer:
@@ -444,7 +458,7 @@ async def index(request):return web.FileResponse(ROOT/'static/index.html')
 # Beim Start Collector und Katalogabruf starten; beim Beenden beide
 # Aufgaben stoppen und die Datenbankverbindung schließen.
 async def lifecycle(app):
-    app['board']=Board();task=asyncio.create_task(app['board'].collector());ref_task=asyncio.create_task(app['board'].reference_loop())
+    app['board']=Board();task=asyncio.create_task(app['board'].watchdog.run(app['board'].collector));ref_task=asyncio.create_task(app['board'].reference_loop())
     yield
     task.cancel();ref_task.cancel()
     with contextlib.suppress(asyncio.CancelledError):await task

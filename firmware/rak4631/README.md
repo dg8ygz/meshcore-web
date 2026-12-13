@@ -5,11 +5,18 @@ Dieser Quellpatch ergänzt MeshCore **repeater-v1.19.0**, Commit
 Hardware: **RAK4631 mit RAK13800/W5100S**. Er ist kein allgemeines Image für andere
 RAK-Modelle oder für die Companion-Firmware.
 
-Die Fassung `v1.19.0-stream2-public1` enthält die Stream2-Funktionen und den Fix
-für blockierende USB-Diagnosen. Gegenüber dem eingesetzten Entwicklungsstand
-sind die feste Betreiber-IP durch eine Build-Einstellung und die Versionskennung
-ersetzt. Diese öffentliche Fassung ist ein separat gebauter Stand und wurde
-nicht erneut auf Hardware geflasht. Der laufende Repeater bleibt unverändert.
+Der aktuelle Quellpatch `stream3.patch` baut **v1.19.0-stream3-public1**.
+Er ergänzt Stream2 um einen Ethernet-Hardware-Watchdog. Der Watchdog startet
+bei der ersten erlaubten TCP-5001-Verbindung und setzt den RAK nach 300 Sekunden
+ohne bestätigte Übertragung zurück. Nur W5100S `SEND_OK` füttert ihn, einschließlich
+Heartbeat-Übertragungen; Wiederverbindungen und Funkverkehr allein tun dies nicht.
+Vor der ersten Verbindung und nach einem Reset ohne neue Verbindung bleibt er aus.
+Er läuft auch im CPU-Schlaf weiter und benötigt keine funktionierende Hauptschleife.
+
+Die vorgebauten Release-Dateien `rak-stream2-public1` sind weiterhin **Stream2
+ohne diesen Watchdog**. Für Stream3 aus dem aktuellen Quellpatch bauen.
+Die öffentliche Fassung hat eine konfigurierbare Collector-IP; ohne Build-Option
+sperrt sie entfernte Clients. Die Standortfassung wird getrennt dokumentiert.
 
 ## Funktionen und Grenzen
 
@@ -68,7 +75,7 @@ Admin-Passwort `password`: vor dem Betrieb ändern. Funkfrequenz/Leistung für d
 eigenen Einsatz prüfen. Ein Kopier-/DFU-Erfolg allein belegt keinen erfolgreichen
 Start; danach Version, Identität, Funkbetrieb und frischen Heartbeat prüfen.
 
-## Prüfstand vom 13.12.2026
+## Historischer Prüfstand Stream2 vom 13.12.2026
 
 - Frischer Referenz-Build mit PlatformIO 6.2.0 erfolgreich, UF2 und DFU-ZIP erzeugt.
 - UF2-Adressbereich `0x26000..0x9F700`, ohne Konfigurationsbereich ab `0xED000`.
@@ -114,3 +121,19 @@ wurden nach Veröffentlichung gegen die lokalen Artefakte geprüft.
 
 Die Release-Dateien sind ein eigener Firmware-Schnappschuss. Spätere Änderungen
 an der Webanwendung aktualisieren diese Images nicht automatisch.
+
+## Watchdog-Prüfung
+
+`tests/test_watchdog.cpp` prüft den echten Watchdog-Code mit Register-Stubs:
+keine Aktivierung ohne Verbindung, 300-Sekunden-Zähler, kein Füttern durch
+Wiederverbindung, ACK-Fütterung und Überlauf von `millis()`. Das ersetzt keinen
+Gerätetest. Die Hardware verwendet WDT RR0 exklusiv; keine zweite WDT-Implementierung
+parallel einbauen. Quelle: [Nordic nRF52840 WDT](https://docs.nordicsemi.com/r/bundle/ps_nrf52840/page/wdt.html).
+
+
+Prüfstand Stream3, 13.12.2026: Referenz-Build und Application-only-DFU erfolgreich,
+UF2-Bereich `0x26000..0x9F800`; Patch-Anwendung mit dem Bauskript und beide
+Hosttests bestanden. Die Standortfassung wurde geflasht und mit 325 Sekunden
+getrenntem Collector geprüft: neue Boot-ID, Resetgrund `2` (WDT), anschließend
+frische Heartbeats und Funkpakete. Das ist ein gezielter Funktionstest, kein
+Langzeitnachweis; das öffentliche Referenzimage wurde nicht separat geflasht.

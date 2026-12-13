@@ -31,7 +31,7 @@ index be7d68e..d74d919 100644
    if (_prefs.bridge_pkt_src == 0) {
      bridge.sendPacket(pkt);
 diff --git a/examples/simple_repeater/MyMesh.h b/examples/simple_repeater/MyMesh.h
-index 77955c4..1a0fe32 100644
+index 77955c4..1a92800 100644
 --- a/examples/simple_repeater/MyMesh.h
 +++ b/examples/simple_repeater/MyMesh.h
 @@ -68,11 +68,11 @@ struct NeighbourInfo {
@@ -44,7 +44,7 @@ index 77955c4..1a0fe32 100644
  
  #ifndef FIRMWARE_VERSION
 -  #define FIRMWARE_VERSION   "v1.19.0"
-+  #define FIRMWARE_VERSION   "v1.19.0-stream2-public1"
++  #define FIRMWARE_VERSION   "v1.19.0-stream3-public1"
  #endif
  
  #define PACKET_LOG_FILE  "/packet_log"
@@ -56,6 +56,41 @@ index 77955c4..1a0fe32 100644
    const char* getFirmwareVer() override { return FIRMWARE_VERSION; }
    const char* getBuildDate() override { return FIRMWARE_BUILD_DATE; }
    const char* getRole() override { return "repeater"; }
+diff --git a/examples/simple_repeater/StreamWatchdog.h b/examples/simple_repeater/StreamWatchdog.h
+new file mode 100644
+index 0000000..87abdf9
+--- /dev/null
++++ b/examples/simple_repeater/StreamWatchdog.h
+@@ -0,0 +1,29 @@
++#pragma once
++#include <stdint.h>
++#include <nrf.h>
++
++// Owns nRF52840 WDT RR0. Nothing starts it during boot/DHCP/radio-only use.
++// A reconnect does NOT buy more time: only acknowledged stream bytes do.
++class StreamWatchdog {
++  bool armed_ = false;
++  uint32_t last_progress_ = 0;
++public:
++  static constexpr uint32_t timeout_seconds = 300;
++  void connected(uint32_t now) {
++    if (armed_) return;
++    NRF_WDT->CONFIG = (WDT_CONFIG_SLEEP_Run << WDT_CONFIG_SLEEP_Pos)
++                    | (WDT_CONFIG_HALT_Pause << WDT_CONFIG_HALT_Pos);
++    NRF_WDT->CRV = timeout_seconds * 32768UL - 1;
++    NRF_WDT->RREN = 1; // RR0 only; no ISR needed for hardware reset.
++    NRF_WDT->TASKS_START = 1;
++    last_progress_ = now;
++    armed_ = true;
++  }
++  void acknowledged(uint32_t now) {
++    if (!armed_) return;
++    NRF_WDT->RR[0] = WDT_RR_RR_Reload;
++    last_progress_ = now;
++  }
++  bool armed() const { return armed_; }
++  uint32_t idle_ms(uint32_t now) const { return armed_ ? now - last_progress_ : 0; }
++};
 diff --git a/examples/simple_repeater/Telemetry.cpp b/examples/simple_repeater/Telemetry.cpp
 new file mode 100644
 index 0000000..e6c3fc1
@@ -110,14 +145,16 @@ index 0000000..6e24b55
 +#endif
 diff --git a/examples/simple_repeater/TelemetryEthernet.h b/examples/simple_repeater/TelemetryEthernet.h
 new file mode 100644
-index 0000000..3341997
+index 0000000..c6f272e
 --- /dev/null
 +++ b/examples/simple_repeater/TelemetryEthernet.h
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,98 @@
 +#pragma once
 +#include "Telemetry.h"
 +#include <helpers/nrf52/StreamAccess.h>
 +#include <w5100.h>
++#include "StreamWatchdog.h"
++static StreamWatchdog telemetry_watchdog;
 +// Called from the main loop, after ethernet initialization has finished.
 +// Direct W5100S SEND state machine: never wait for a remote TCP ACK.
 +static EthernetServer telemetry_server(5001);
@@ -149,6 +186,7 @@ index 0000000..3341997
 +    if(candidate) {
 +      if(candidate.remoteIP()!=IPAddress(MESHCORE_STREAM_CLIENT_IP)) { telemetry_close(candidate); return; }
 +      telemetry_client=candidate; telemetry_heartbeat_at=now-5000;
++      telemetry_watchdog.connected(now);
 +    } else return;
 +  }
 +  uint8_t socket=telemetry_client.getSocketNumber();
@@ -160,6 +198,7 @@ index 0000000..3341997
 +  if(telemetry_pending) {
 +    if(ir & SnIR::SEND_OK) {
 +      W5100.writeSnIR(socket,SnIR::SEND_OK);
++      telemetry_watchdog.acknowledged(now);
 +      telemetry_pending=false; telemetry_length=0; telemetry_packet=false;
 +    } else {
 +      W5100.getSPI()->endTransaction();
@@ -171,10 +210,10 @@ index 0000000..3341997
 +  if(!telemetry_length) {
 +    if(now-telemetry_heartbeat_at>=5000) {
 +      telemetry_length=snprintf(telemetry_line,sizeof(telemetry_line),
-+        "{\"v\":1,\"type\":\"heartbeat\",\"boot\":%lu,\"node\":\"%s\",\"seq\":%lu,\"uptime_ms\":%lu,\"queued\":%u,\"dropped\":%lu,\"radio\":{\"tx_air_secs\":%lu,\"rx_air_secs\":%lu,\"noise_floor\":%d}}\n",
-+        (unsigned long)telemetry_boot,telemetry_node,(unsigned long)telemetry_seq,
++        "{\"v\":1,\"type\":\"heartbeat\",\"boot\":%lu,\"reset_reason\":%lu,\"node\":\"%s\",\"seq\":%lu,\"uptime_ms\":%lu,\"queued\":%u,\"dropped\":%lu,\"watchdog\":{\"armed\":true,\"timeout_secs\":300,\"idle_ms\":%lu},\"radio\":{\"tx_air_secs\":%lu,\"rx_air_secs\":%lu,\"noise_floor\":%d}}\n",
++        (unsigned long)telemetry_boot,(unsigned long)readResetReason(),telemetry_node,(unsigned long)telemetry_seq,
 +        (unsigned long)now,telemetry_depth(),(unsigned long)telemetry_dropped,
-+        tx_air_ms/1000,rx_air_ms/1000,noise_floor);
++        (unsigned long)telemetry_watchdog.idle_ms(now),tx_air_ms/1000,rx_air_ms/1000,noise_floor);
 +      telemetry_heartbeat_at=now;
 +    } else {
 +      static TelemetryRecord record;

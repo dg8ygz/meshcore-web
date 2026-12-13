@@ -18,7 +18,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--collector-ip', type=ipaddress.IPv4Address,
                         help='IPv4 allowed on both TCP 23 and 5001; omitted = deny all')
-    parser.add_argument('--directory', type=Path, default=Path('build/rak4631-stream2'))
+    parser.add_argument('--directory', type=Path, default=Path('build/rak4631-stream3'))
     parser.add_argument('--pio', default='pio', help='PlatformIO executable, tested with 6.2.0')
     parser.add_argument('--prepare-only', action='store_true', help='Prepare source/configuration without compiling')
     args = parser.parse_args()
@@ -41,7 +41,7 @@ def main():
     actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=target, text=True).strip()
     if actual != BASE:
         raise RuntimeError('Unexpected upstream revision')
-    patch = Path(__file__).resolve().with_name('stream2.patch')
+    patch = Path(__file__).resolve().with_name('stream3.patch')
     run('git', 'apply', '--check', str(patch))
     run('git', 'apply', str(patch))
     environment = ENVIRONMENT
