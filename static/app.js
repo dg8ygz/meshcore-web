@@ -11,6 +11,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const nf=new Intl.NumberFormat('de-DE');
+let serverClock=0,serverClockAt=performance.now();
 const clock=new Intl.DateTimeFormat('de-DE',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
 let nodes=[], receiver=null, packets=[], direction='all', paused=false, motion=!matchMedia('(prefers-reduced-motion: reduce)').matches;
 let counts={rx:0,tx:0}, stored=0, coverage={}, neighbors=[], status={}, marks=new Map(), effects=[], generation=0, eventSource=null;
@@ -25,10 +26,13 @@ new ResizeObserver(resize).observe($('map'));
 // Texte als Text einfügen, nicht als HTML ausführen. Das ist bei
 // Stationsnamen aus fremden Funkpaketen besonders wichtig.
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
+// Empfangsalter aus Serverzeit + monotoner Laufzeit berechnen. Die Rechneruhr
+// des Besuchers darf keinen falschen Heartbeat-Ausfall verursachen.
+function serverNow(){return serverClock?serverClock+(performance.now()-serverClockAt)/1000:Date.now()/1000;}
 // Aus einem Zeitpunkt die vergangene Zeit für die Anzeige bilden.
-function age(t){if(!t)return '—';const s=Math.max(0,Math.floor(Date.now()/1000-t));return s<60?s+' s':s<3600?Math.floor(s/60)+' min':Math.floor(s/3600)+' h';}
+function age(t){if(!t)return '—';const s=Math.max(0,Math.floor(serverNow()-t));return s<60?s+' s':s<3600?Math.floor(s/60)+' min':Math.floor(s/3600)+' h';}
 // Den vom Server gemeldeten Verbindungszustand sichtbar machen.
-function updateStatus(s){status=s;const live=s.healthy;const n=$('status');n.className='status '+(live?'':s.connected?'waiting':'error');n.lastElementChild.textContent=live?'Live verbunden':s.connected?'Warte auf Heartbeat':'Stream getrennt';$('offline').hidden=live;$('maphint').hidden=!live;updateCoverage();updateRadio();tick();}
+function updateStatus(s){if(Number.isFinite(s.server_time)&&s.server_time!==status.server_time){serverClock=s.server_time;serverClockAt=performance.now();}status=s;const live=s.healthy;const n=$('status');n.className='status '+(live?'':s.connected?'waiting':'error');n.lastElementChild.textContent=live?'Live verbunden':s.connected?'Warte auf Heartbeat':'Stream getrennt';$('offline').hidden=live;$('maphint').hidden=!live;updateCoverage();updateRadio();tick();}
 // Anzeigen, wie viele kurze RX-Wegkennungen zugeordnet werden konnten.
 function updateCoverage(){$('maphint').textContent=coverage.total?'Pfadzuordnung: '+coverage.resolved+' / '+coverage.total+' · Details':'Noch keine RX-Pfadkürzel · Details';}
 // Airtime anzeigen; fehlende oder veraltete Messwerte nicht als null ausgeben.
@@ -36,7 +40,7 @@ function updateRadio(){const r=status.radio||{};$('airtime').textContent=r.stale
 $('neighborinfo').onclick=()=>{showDialog('Erkennbare Nachbarn');$('detailbody').append(el('p','','Regional vermutete letzte Station vor Empfänger in unseren RX-Flood-Pfaden im gewählten Zeitraum. Eine direkt empfangene signierte Knoteninfo ohne Hop zählt ebenfalls. Mehrdeutige oder unbekannte Sender fehlen hier; die Zahl ist daher keine vollständige Nachbarliste.'));for(const n of neighbors)$('detailbody').append(el('p','',(n.probable_count?'≈ ':'')+n.name+' · '+nf.format(n.count)+' RX-Beobachtungen · zuletzt '+new Date(n.last_seen*1000).toLocaleString('de-DE')));};
 $('airinfo').onclick=()=>{showDialog('Airtime des RAK');const r=status.radio||{};const dl=el('dl');for(const [k,v]of [['TX gesamt',(r.tx_air_secs??'—')+' s'],['RX gesamt',(r.rx_air_secs??'—')+' s'],['Messintervall',r.window_seconds?Math.round(r.window_seconds)+' s':'Noch keine zweite Messung'],['TX / RX im Intervall',(r.tx_percent??'—')+' % / '+(r.rx_percent??'—')+' %'],['Rauschpegel',(r.noise_floor??'—')+' dBm'],['Aktualisiert',r.updated?new Date(r.updated*1000).toLocaleString('de-DE'):'Noch nicht verfügbar']])dl.append(el('dt','',k),el('dd','',v));$('detailbody').append(dl,el('p','','Gerätezähler seit Neustart bzw. Statistik-Reset, im Ethernet-Heartbeat übertragen und etwa minütlich ausgewertet. Die Prozentwerte entstehen aus der Zählerdifferenz im Messintervall (Auflösung 1 Sekunde). Sie messen die Sende-/Empfangszeit dieses RAK, nicht die gesamte Kanalbelegung. Der Zeitraumfilter ändert diese Live-Messung nicht.'));if(r.error||r.stale)$('detailbody').append(el('p','','Messung gestört oder veraltet: '+(r.error||'keine aktuellen Daten')));};
 // Uhr und Altersanzeigen aktualisieren; das erzeugt keine neuen Messungen.
-function tick(){ $('clock').textContent=clock.format(new Date());$('lastseen').textContent=age(status.last_packet);$('heartbeat').textContent='Heartbeat: '+age(status.last_heartbeat);$('loss').textContent='Pufferverluste: '+(status.heartbeat?.dropped??'—')+' · Lücken: '+(status.sequence_gaps??0);if(status.healthy&&Date.now()/1000-status.last_heartbeat>20)updateStatus({...status,healthy:false});}
+function tick(){ $('clock').textContent=clock.format(new Date());$('lastseen').textContent=age(status.last_packet);$('heartbeat').textContent='Heartbeat: '+age(status.last_heartbeat);$('loss').textContent='Pufferverluste: '+(status.heartbeat?.dropped??'—')+' · Lücken: '+(status.sequence_gaps??0);if(status.healthy&&serverNow()-status.last_heartbeat>20)updateStatus({...status,healthy:false});}
 setInterval(tick,1000);
 // Die bereits vorliegenden Zähler in die Übersicht schreiben.
 function updateCounts(){ $('rxcount').textContent=nf.format(counts.rx||0);$('txcount').textContent=nf.format(counts.tx||0);$('nodecount').textContent=nf.format(nodes.filter(n=>n.lat!==null&&n.lon!==null).length);$('stored').textContent=nf.format(stored)+' Pakete · bis 7 Tage Historie';}
