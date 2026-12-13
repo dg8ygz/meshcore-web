@@ -216,3 +216,9 @@ eingerichteten öffentlichen Hashtag-Kanälen. Der Filter gilt vor Zählung und
 Seiteneinteilung und bleibt bei Liveupdates/Nachladen erhalten. Eine einzelne
 Gruppe wird über erfolgreich geprüfte Entschlüsselung zugeordnet, nicht allein
 über ihren kollisionsanfälligen Kanal-Hash (`channel=Public` bzw. `channel=%23test`).
+
+Das Gruppen-Pulldown zeigt die Anzahl unterschiedlicher Nachrichten je Kanal
+und sortiert absteigend danach (bei Gleichstand alphabetisch). Die Zahlen
+berücksichtigen Zeitraum und RX/TX-Auswahl, bleiben aber unabhängig von der
+ausgewählten Gruppe und der geladenen Seite. Kanäle ohne Treffer stehen unten
+mit 0; „Alle Gruppen“ bleibt als Rücksetzoption oben.

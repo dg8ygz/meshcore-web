@@ -86,19 +86,20 @@ async def groups_api(request):
         'COUNT(*) copies,SUM(direction="rx") rx,SUM(direction="tx") tx '
         'FROM packets WHERE '+where+' GROUP BY hash) '
         'SELECT g.*,p.data,p.direction FROM grouped g JOIN packets p ON p.id=g.last_id ORDER BY g.last_id DESC',args)
-    messages=[];total_messages=total_copies=0
+    messages=[];total_messages=total_copies=all_groups_total=0
+    group_counts={name:0 for name,key in channels}
     try:
         while batch:=cursor.fetchmany(200):
             for saved in batch:
                 row=dict(saved);packet=json.loads(row.pop('data'))
-                content=None
-                if not show_encrypted or channel:
-                    content=group_content(packet.get('raw',''),channels)
-                    if not show_encrypted and content['status']!='decoded':continue
-                    if channel and content['channel']!=channel:continue
+                content=group_content(packet.get('raw',''),channels)
+                if not show_encrypted and content['status']!='decoded':continue
+                all_groups_total+=1
+                if content['channel'] in group_counts:group_counts[content['channel']]+=1
+                if channel and content['channel']!=channel:continue
                 total_messages+=1;total_copies+=row['copies']
                 if row['last_id']>=before or len(messages)>limit:continue
-                row.update(content or group_content(packet.get('raw',''),channels))
+                row.update(content)
                 row.update(rssi=packet.get('rssi'),snr=packet.get('snr'),hops=len(packet.get('path',[])))
                 messages.append(row)
             await asyncio.sleep(0)
@@ -106,4 +107,5 @@ async def groups_api(request):
     more=len(messages)>limit;messages=messages[:limit]
     return web.json_response({'messages':messages,'total_messages':total_messages,'total_copies':total_copies,
         'snapshot':snapshot,'next_before':messages[-1]['last_id'] if more else None,'show_encrypted':show_encrypted,'channel':channel,
+        'group_counts':group_counts,'all_groups_total':all_groups_total,
         'public_channels':[name for name,key in channels],'healthy':b.status()['healthy']})

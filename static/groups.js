@@ -12,17 +12,18 @@ function render(){const feed=$('messages');feed.replaceChildren();if(!rows.lengt
  const bottom=el('div','group-bottom'),facts=el('span','',nf.format(m.rx)+'× RX · '+nf.format(m.tx)+'× TX · '+m.hops+' Hops'+(m.direction==='rx'?' · zuletzt '+(m.rssi??'—')+' dBm / '+(m.snr??'—')+' dB':' · zuletzt TX'));
  const button=el('button','textbutton','Paket #'+m.last_id+' ansehen');button.onclick=()=>showDetail(m);bottom.append(facts,button);card.append(bottom);feed.append(card);}
  $('more').hidden=!before;}
-function updateGroups(names){
+function updateGroups(names,counts,total){
  const select=$('group'),selected=select.value;
- const sorted=[...names].sort((a,b)=>a==='Public'?-1:b==='Public'?1:a.localeCompare(b,'de'));
- if(JSON.stringify([...select.options].slice(1).map(o=>o.value))===JSON.stringify(sorted))return;
- select.replaceChildren(new Option('Alle Gruppen',''));
- for(const name of sorted)select.add(new Option(name,name));
+ const sorted=[...names].sort((a,b)=>(counts[b]||0)-(counts[a]||0)||a.localeCompare(b,'de'));
+ const options=[['','Alle Gruppen ('+nf.format(total)+')'],...sorted.map(name=>[name,name+' ('+nf.format(counts[name]||0)+')'])];
+ if(JSON.stringify([...select.options].map(o=>[o.value,o.text]))===JSON.stringify(options))return;
+ select.replaceChildren();
+ for(const [value,text] of options)select.add(new Option(text,value));
  select.value=selected;
 }
 async function load(more=false){if(more&&(!before||loading))return;const token=++generation;loading=true;$('more').disabled=true;
  const q=new URLSearchParams({period:$('period').value,direction:$('direction').value,channel:$('group').value,limit:'50',show_encrypted:$('showencrypted').checked?'1':'0'});if(more){q.set('before',before);q.set('snapshot',snapshot);}
- try{const data=await api('groups?'+q);if(token!==generation)return;rows=more?[...rows,...data.messages]:data.messages;before=data.next_before;snapshot=data.snapshot;paged=more;pending=false;$('refresh').textContent='Aktualisieren';$('summary').textContent=nf.format(data.total_messages)+' Nachrichten · '+nf.format(data.total_copies)+' Paketkopien';$('channels').textContent=data.public_channels.length>5?data.public_channels.length+' öffentliche Kanäle eingerichtet':'Lesbare öffentliche Kanäle: '+data.public_channels.join(', ');$('channels').title=data.public_channels.join(', ');updateGroups(data.public_channels);$('error').hidden=true;status(data.healthy);render();}
+ try{const data=await api('groups?'+q);if(token!==generation)return;rows=more?[...rows,...data.messages]:data.messages;before=data.next_before;snapshot=data.snapshot;paged=more;pending=false;$('refresh').textContent='Aktualisieren';$('summary').textContent=nf.format(data.total_messages)+' Nachrichten · '+nf.format(data.total_copies)+' Paketkopien';$('channels').textContent=data.public_channels.length>5?data.public_channels.length+' öffentliche Kanäle eingerichtet':'Lesbare öffentliche Kanäle: '+data.public_channels.join(', ');$('channels').title=data.public_channels.join(', ');updateGroups(data.public_channels,data.group_counts||{},data.all_groups_total||0);$('error').hidden=true;status(data.healthy);render();}
  catch(e){if(token===generation){$('error').textContent='Abruf fehlgeschlagen: '+e.message+' · Erneut aktualisieren.';$('error').hidden=false;}}
  finally{if(token===generation){loading=false;$('more').disabled=false;}}}
 async function showDetail(m){$('detailtitle').textContent='Paket #'+m.last_id;$('detailbody').replaceChildren();$('detail').showModal();
