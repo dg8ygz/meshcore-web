@@ -71,3 +71,25 @@ Bei früh abgewiesenen Anfragen sind Paket-, Hop- oder Kontextfelder möglicherw
 Tests: `python -m unittest discover -s tests -q`. Sie prüfen unter anderem
 Migration, Transaktions-Rollback, Geheimnisschutz, Proxy-IP, Fünf-Minuten-Grenze,
 Sperrdauer, Neustart-Persistenz und das Beenden offener Liveverbindungen.
+
+## Passive SNR-Berichte
+
+Die SNR-Seite bietet unter **Messquelle**: alle, lokal, Discovery und Trace.
+Lokale Strecken sind durchgezogen, gemeldete Strecken gestrichelt mit Pfeil
+zum messenden Empfänger. Unbekannte Sender erhalten nur einen Empfängermarker;
+mehrdeutige Empfänger bleiben in der Liste. Die Info-Ansicht erklärt die Grenzen.
+
+Die Auswertung liest auch ältere Rohpakete. Es gibt keine Datenbankmigration,
+keine zusätzlichen Funkabfragen und keine Änderungen an Geräteidentität oder Firmware.
+Ein eigener protokollierter Discovery-Aufruf kann die Senderzuordnung ergänzen;
+ansonsten bleiben fremde Anfrager unbekannt. Die Zeitfilter verwenden Collectorzeit.
+
+Protokollgrundlage: [MeshCore Trace-Verarbeitung](https://github.com/meshcore-dev/MeshCore/blob/main/src/Mesh.cpp)
+und [Discovery-Payload](https://github.com/meshcore-dev/MeshCore/blob/main/docs/payloads.md#control-data).
+Details zu Richtung, Duplikatfilter und API-Feldern: [API.md](API.md#heatmapsnr-activityperiodday).
+
+Prüfung: `python -m unittest discover -s tests -q` und
+`node tests/reported_quality_browser.cjs` (Playwright installiert). Die neuen Tests prüfen
+Binärformat, negative SNR-Werte, Hashbreiten, Archivdaten, Empfangsrichtung,
+unbekannte Sender, Mehrdeutigkeiten, Discovery-Zeitfenster und Trace-Duplikate.
+Der Browsertest prüft Filter, Pfeile, fehlende Strecken, sichere Stationsnamen und Mobilansicht.

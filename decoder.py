@@ -64,13 +64,37 @@ def decode(raw_hex):
     plen=raw[pos]; pos+=1
     # Die Pfadangabe enthält sowohl Breite als auch Anzahl der Wegkürzel.
     # Zwei Hexzeichen entsprechen einem Byte: DB / DB61 / DB61DC sind 1/2/3 Byte.
-    width=(plen>>6)+1; count=plen&63; size=width*count
+    trace=kind==9 and result['route']=='direct'
+    width=(plen>>6)+1; count=plen&63; size=plen if trace else width*count
     if width==4 or size>64 or len(raw)<=pos+size: raise ValueError('Ungültiger oder abgeschnittener Pfad')
-    result['path']=[raw[pos+i:pos+i+width].hex().upper() for i in range(0,size,width)]
+    if not trace:
+        result['path']=[raw[pos+i:pos+i+width].hex().upper() for i in range(0,size,width)]
     payload=raw[pos+size:]
     if len(payload)>184: raise ValueError('Nutzdaten zu lang')
     # Group RX/TX copies by type and payload, independent of growing flood path.
     result['packet_hash']=hashlib.sha256(bytes([kind])+payload).hexdigest()[:24]
+    if trace:
+        # Mesh.cpp: the path field accumulates signed SNR*4, not station IDs.
+        # The requested route follows tag, auth code and flags in the payload.
+        if len(payload)<9: raise ValueError('Trace-Kopf unvollständig')
+        hash_size=1 << (payload[8]&3)
+        path=payload[9:]
+        if len(path)%hash_size or plen>len(path)//hash_size or plen>63:
+            raise ValueError('Trace-Route und SNR-Anzahl passen nicht zusammen')
+        result['trace']={'tag':struct.unpack_from('<I',payload)[0],
+                         'flags':payload[8],'hash_bytes':hash_size,
+                         'route':[path[i:i+hash_size].hex().upper() for i in range(0,len(path),hash_size)],
+                         'snr':[v/4 for v in struct.unpack(f'{plen}b',raw[pos:pos+plen])]}
+    if kind==11 and result['route']=='direct' and count==0:
+        subtype=payload[0]>>4
+        if subtype==8:
+            if len(payload) not in (6,10): raise ValueError('Discovery-Anfrage unvollständig')
+            result['discovery']={'type':'request','tag':struct.unpack_from('<I',payload,2)[0]}
+        elif subtype==9:
+            if len(payload) not in (14,38): raise ValueError('Discovery-Antwort unvollständig')
+            result['discovery']={'type':'response','tag':struct.unpack_from('<I',payload,2)[0],
+                                 'node_type':payload[0]&15,'snr':struct.unpack_from('b',payload,1)[0]/4,
+                                 'reporter_prefix':payload[6:].hex().upper()}
     if kind==4:
         if len(payload)<101: raise ValueError('Knoteninfo unvollständig')
         key=payload[:32]; stamp=struct.unpack_from('<I',payload,32)[0]; sig=payload[36:100]; app=payload[100:]

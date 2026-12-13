@@ -133,7 +133,8 @@ gekennzeichnete Anzeige-Vermutungen. Kurze Hop-Hashes beweisen keine Identität.
 ### Heatmap/SNR: `/activity?period=day`
 
 Antwortfelder: `receiver`, `period`, `generated_at`, `radius_km`, `rx_packets`,
-`mapped_packets`, `observed_nodes`, `edge_count`, `max_count`, `edges`, `neighbors`.
+`mapped_packets`, `observed_nodes`, `edge_count`, `max_count`, `edges`, `neighbors`,
+`reported_quality`.
 `edges` enthält höchstens 300 Strecken mit `from`, `to`, `count`, `last_seen`,
 `probable`; `edge_count` nennt die ungekürzte Anzahl. Ergebnisse werden 30 Sekunden
 gecacht. Bei dieser Auswertung entspricht `all` dem Sieben-Tage-Zeitraum.
@@ -142,6 +143,38 @@ Nachbarn enthalten, soweit vorhanden, `snr_avg/min/max/last/samples` und
 entsprechende `rssi_*`-Felder. SNR/RSSI gelten ausschließlich für den letzten
 empfangenen Hop zum eigenen Empfänger. Wiederholte RX-Kopien zählen als weitere
 Beobachtungen; TX und manuelle Anzeige-Vermutungen verändern diese Statistik nicht.
+
+`reported_quality` ergänzt **passiv mitgehörte, unsignierte** Discovery- und
+Trace-SNR-Berichte. Diese Werte werden nicht in `neighbors` oder `edges` gemischt.
+Auch gespeicherte Rohpakete werden ausgewertet; zusätzliche Funkabfragen gibt es nicht.
+
+- `reports`: höchstens 300 Messreihen, neueste zuerst. Pro Messreihe: `source`
+  (`discovery`/`trace`), `from`, `to`, `verified=false`,
+  `snr_avg/min/max/last/samples`, `last_seen` (Collectorzeit) und `packet_hash`
+  der letzten berücksichtigten Beobachtung. Kein fremder RSSI wird erfunden.
+- Endpunkte: `prefix`, `node` (oder `null`), `state`, `candidates`.
+  Zustände: `unknown_sender`, `unknown`, `ambiguous`, `out_of_range`, `probable`,
+  `reported_id`, `local_request`. `reported_id` ist eine unbestätigte Schlüsselangabe.
+  Kurze Präfixe werden nur bei einem regional verbleibenden Katalogtreffer zugeordnet;
+  Kandidaten ohne Koordinaten bleiben erhalten. Keine manuellen Hop-Annahmen.
+- Richtung: **Sender → messender Empfänger**. Trace-SNR Nummer *i* gehört zu
+  Route[*i*−1] → Route[*i*]; für *i*=0 bleibt der Sender unbekannt. Das normale
+  `path`-Feld eines Trace ist leer: seine ursprünglichen Bytes sind SNR-Werte.
+  Discovery nennt den messenden Antwortgeber, nicht den ursprünglichen Sender.
+  Nur ein eigener protokollierter Zero-Hop-TX-Aufruf mit gleichem Tag innerhalb
+  von 60 Sekunden erlaubt `local_request` als Senderzuordnung.
+- Bei unbekanntem Sender kann eine Messreihe mehrere verschiedene Sender enthalten;
+  sie beschreibt **keine einzelne Verbindung**. Fehlende Endpunkte nie überbrücken.
+- `packets`, `samples`, `duplicate_samples`, `invalid_packets`, `group_count`,
+  `omitted_samples`, `truncated` geben Umfang und Begrenzung an. Identische Werte
+  desselben Payload-Hash/Hop-Index zählen innerhalb von 300 Sekunden nur einmal
+  (Duplikatcache: 20.000 Einträge). Maximal 2.000 Messreihen werden aggregiert;
+  zusätzliche Samples werden als `omitted_samples` gezählt. `samples` umfasst
+  auch nicht dargestellte Reihen; die Oberfläche zählt nur ihre aktuelle Auswahl.
+
+In `/packet/{id}` enthalten passende Pakete zusätzlich `trace` (`tag`, `flags`,
+`hash_bytes`, `route`, `snr`) oder `discovery` (`type`, `tag`, bei Antworten
+`node_type`, `snr`, `reporter_prefix`). SNR-Werte stehen in dB.
 
 ### Chat: `/groups`
 

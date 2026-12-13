@@ -35,7 +35,9 @@ nicht einzeln. Zugriff auf den RAK oder dessen Geräteport ist dafür nicht nöt
 - RX folgt dem aufgezeichneten Pfad. TX bewegt sich vom Empfänger aus rückwärts
   entlang des zusammenhängenden bekannten Pfadendes als Sendeeffekt; das beweist
   keinen Empfang bei anderen Stationen.
-- SNR/RSSI gehören zum letzten empfangenen Funkhop. Airtime aus Gerätezählern.
+- Lokale SNR/RSSI gehören zum letzten empfangenen Funkhop. Die SNR-Karte ergänzt
+  passiv mitgehörte Discovery-/Trace-SNR-Berichte, separat filterbar und als
+  unsigniert gekennzeichnet. Airtime aus Gerätezählern.
 - Collectorzeit ist maßgeblich; die MeshCore-Ersatzuhr wird als unsynchronisiert
   erkannt, auch bei gespeicherten Paketen.
 - SSE-Liveupdates, maximal sieben Tage/ungefähr 100.000 Pakete, begrenzte Abfragen.

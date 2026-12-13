@@ -205,7 +205,7 @@ class Board:
             nodes,index=self.route_nodes,self.node_index
             result=Activity(nodes,index,NODE_ID)
             max_id=self.db.execute('SELECT COALESCE(MAX(id),0) FROM packets').fetchone()[0]
-            cursor=self.db.execute("SELECT received,direction,data FROM packets WHERE direction='rx' AND received>=? AND id<=?",(now-duration,max_id))
+            cursor=self.db.execute("SELECT received,direction,data FROM packets WHERE (direction='rx' OR kind=11) AND received>=? AND id<=? ORDER BY received,id",(now-duration,max_id))
             try:
                 while rows:=cursor.fetchmany(300):
                     for row in rows:result.add(row)
@@ -232,6 +232,9 @@ class Board:
     # mit dem heutigen Knotenwissen neu berechnet, auch bei älteren Archivpaketen.
     def decorate(self,row,raw=False):
         p=json.loads(row['data']);p['id']=row['id'];p['received_at']=row['received'];p['direction']=row['direction']
+        if p.get('kind') in (9,11):
+            try:p.update(decode(p.get('raw','')))
+            except ValueError:pass
         p['device_time_status']=device_time_status(p)
         p['route_info']=resolve_route(p,self.route_nodes,NODE_ID,row['direction'],self.node_index)
         # Anzeige-Vermutungen separat halten: Heatmap/SNR und gespeicherte

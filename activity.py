@@ -10,6 +10,7 @@
 import json
 import math
 from decoder import resolve_route,distance_km,MAP_RADIUS_KM
+from reported_quality import ReportedQuality
 
 class Activity:
     # Leere Zähler für Strecken, Nachbarn und beobachtete Stationen anlegen.
@@ -18,10 +19,12 @@ class Activity:
         self.edges={};self.neighbors={};self.rx_packets=0;self.mapped_packets=0
         self.observed_nodes={}
         self.route_cache={}
+        self.reported_quality=ReportedQuality(nodes,receiver)
     # Ein RX-Paket auswerten. Pro Paket zählt jeder Abschnitt höchstens einmal.
     # Ein fehlender oder mehrdeutiger Hop wird nicht übersprungen.
     def add(self,row):
         p=json.loads(row['data'])
+        self.reported_quality.add(p,row['direction'],row['received'])
         if row['direction']!='rx':return
         self.rx_packets+=1
         key=(p.get('route'),p.get('origin'),tuple(p.get('path',[])))
@@ -75,4 +78,5 @@ class Activity:
                 'observed_nodes':self.observed_nodes,
                 'edge_count':len(ranked),'max_count':ranked[0]['count'] if ranked else 0,
                 'edges':[{'from':node(e['a']),'to':node(e['b']),'count':e['count'],'last_seen':e['last_seen'],'probable':e['probable']} for e in ranked[:300]],
-                'neighbors':sorted(neighbors,key=lambda n:(-n['count'],n['id']))}
+                'neighbors':sorted(neighbors,key=lambda n:(-n['count'],n['id'])),
+                'reported_quality':self.reported_quality.finish()}
