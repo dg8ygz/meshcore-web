@@ -6,6 +6,8 @@ Python/aiohttp, SQLite und Leaflet; kein Frontend-Build nötig.
 
 ## API
 
+Auch im Webboard unter „Wie liest man die Karte?“ sind Repository und API-Hilfe verlinkt.
+
 [Änderungsprotokoll und Captcha-Sperren](ADMIN.md): fünf falsche Antworten
 in fünf Minuten sperren die tatsächliche Client-IP für eine Stunde.
 
