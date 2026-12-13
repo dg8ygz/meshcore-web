@@ -6,7 +6,7 @@ import os
 import time
 from aiohttp import web
 
-LIMIT=5
+LIMIT=30
 WINDOW=10.0
 
 def address(value):
@@ -66,7 +66,7 @@ def api_limit_middleware(limiter=None,trusted=None):
                  'X-RateLimit-Window':'10'}
         if not allowed:
             headers.update({'Retry-After':str(retry),'Cache-Control':'no-store'})
-            return web.json_response({'error':'rate_limit_exceeded','message':'Maximal 5 API-Anfragen pro 10 Sekunden je IP-Adresse.','retry_after':retry},status=429,headers=headers)
+            return web.json_response({'error':'rate_limit_exceeded','message':f'Maximal {LIMIT} API-Anfragen pro 10 Sekunden je IP-Adresse.','retry_after':retry},status=429,headers=headers)
         response=await handler(request)
         # SSE sends headers inside the handler; don't mutate prepared responses.
         if not response.prepared:response.headers.update(headers)

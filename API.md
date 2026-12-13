@@ -26,10 +26,10 @@ einen zugelassenen Collector**; er ist nicht die öffentliche HTTP-API.
 Das Geräteprotokoll ist in der [README](README.md#voraussetzung-telemetriestream)
 und unter [Firmware](firmware/rak4631/README.md) beschrieben.
 
-## Limit: 5 Anfragen je 10 Sekunden und IP
+## Limit: 30 Anfragen je 10 Sekunden und IP
 
 Alle `/api`- und `/api/*`-Anfragen teilen ein gleitendes Zehn-Sekunden-Fenster:
-maximal fünf zugelassene Anfragen je Client-IP, unabhängig von Endpunkt,
+maximal 30 zugelassene Anfragen je Client-IP, unabhängig von Endpunkt,
 HTTP-Methode oder Query-Parametern. Auch fehlgeschlagene zugelassene Aufrufe zählen.
 HTML, JavaScript, CSS und Kartenkacheln zählen nicht zu diesem API-Limit.
 
@@ -47,7 +47,7 @@ Content-Type: application/json
 ```
 
 ```json
-{"error":"rate_limit_exceeded","message":"Maximal 5 API-Anfragen pro 10 Sekunden je IP-Adresse.","retry_after":7}
+{"error":"rate_limit_exceeded","message":"Maximal 30 API-Anfragen pro 10 Sekunden je IP-Adresse.","retry_after":7}
 ```
 
 `Retry-After` und `retry_after` nennen die Wartezeit in Sekunden. Abgewiesene
