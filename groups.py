@@ -70,6 +70,9 @@ async def groups_api(request):
     visibility=q.get('show_encrypted','0')
     if visibility not in ('0','1'):raise web.HTTPBadRequest(text='Ungültiger Sichtbarkeitsfilter')
     show_encrypted=visibility=='1'
+    channels=public_channels();channel=q.get('channel','')
+    if channel and channel not in {name for name,key in channels}:
+        raise web.HTTPBadRequest(text='Unbekannte Gruppe')
     limit=positive_int(q,'limit',50,100)
     latest=b.db.execute('SELECT COALESCE(MAX(id),0) FROM packets').fetchone()[0]
     snapshot=positive_int(q,'snapshot',max(1,latest))
@@ -83,15 +86,16 @@ async def groups_api(request):
         'COUNT(*) copies,SUM(direction="rx") rx,SUM(direction="tx") tx '
         'FROM packets WHERE '+where+' GROUP BY hash) '
         'SELECT g.*,p.data,p.direction FROM grouped g JOIN packets p ON p.id=g.last_id ORDER BY g.last_id DESC',args)
-    messages=[];channels=public_channels();total_messages=total_copies=0
+    messages=[];total_messages=total_copies=0
     try:
         while batch:=cursor.fetchmany(200):
             for saved in batch:
                 row=dict(saved);packet=json.loads(row.pop('data'))
                 content=None
-                if not show_encrypted:
+                if not show_encrypted or channel:
                     content=group_content(packet.get('raw',''),channels)
-                    if content['status']!='decoded':continue
+                    if not show_encrypted and content['status']!='decoded':continue
+                    if channel and content['channel']!=channel:continue
                 total_messages+=1;total_copies+=row['copies']
                 if row['last_id']>=before or len(messages)>limit:continue
                 row.update(content or group_content(packet.get('raw',''),channels))
@@ -101,5 +105,5 @@ async def groups_api(request):
     finally:cursor.close()
     more=len(messages)>limit;messages=messages[:limit]
     return web.json_response({'messages':messages,'total_messages':total_messages,'total_copies':total_copies,
-        'snapshot':snapshot,'next_before':messages[-1]['last_id'] if more else None,'show_encrypted':show_encrypted,
+        'snapshot':snapshot,'next_before':messages[-1]['last_id'] if more else None,'show_encrypted':show_encrypted,'channel':channel,
         'public_channels':[name for name,key in channels],'healthy':b.status()['healthy']})

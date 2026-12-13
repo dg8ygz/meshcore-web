@@ -210,3 +210,9 @@ Protokoll: https://github.com/meshcore-dev/MeshCore/blob/main/docs/companion_pro
 Auf der Gruppenseite sind verschlüsselte/nicht lesbare Nachrichten standardmäßig
 ausgeblendet. „Verschlüsselte Nachrichten anzeigen“ blendet sie ein; Filter,
 Zähler und Nachladen arbeiten auf derselben Auswahl (`show_encrypted=0|1`).
+
+Das Pulldown **Gruppe** filtert zwischen „Alle Gruppen“, Public und den
+eingerichteten öffentlichen Hashtag-Kanälen. Der Filter gilt vor Zählung und
+Seiteneinteilung und bleibt bei Liveupdates/Nachladen erhalten. Eine einzelne
+Gruppe wird über erfolgreich geprüfte Entschlüsselung zugeordnet, nicht allein
+über ihren kollisionsanfälligen Kanal-Hash (`channel=Public` bzw. `channel=%23test`).

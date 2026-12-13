@@ -100,3 +100,24 @@ class GroupApiTests(unittest.IsolatedAsyncioTestCase):
         r=await self.client.get('/api/groups?period=all');page=await r.json()
         self.assertEqual(page['messages'],[]);self.assertEqual(page['total_messages'],0)
         self.assertEqual(page['total_copies'],0);self.assertIsNone(page['next_before'])
+
+    async def test_group_filter_before_pagination_with_other_groups_and_encrypted(self):
+        hashtag_key=hashlib.sha256(b'#test').digest()[:16]
+        raw=packet(key=hashtag_key)
+        unreadable=bytearray.fromhex(packet());unreadable[3]^=1
+        for i,key,data in [(5,'test-a',raw),(6,'test-b',raw),(7,'unknown',unreadable.hex())]:
+            self.db.execute('INSERT INTO packets VALUES (?,?,?,?,?,?)',(i,key,5,1000+i,'rx',json.dumps({'raw':data,'path':[]})))
+        with patch.dict('os.environ',{'MESHCORE_PUBLIC_CHANNELS':'#test'}):
+            r=await self.client.get('/api/groups',params={'period':'all','channel':'#test','limit':'1'})
+            page=await r.json();self.assertEqual(page['channel'],'#test')
+            self.assertEqual(page['total_messages'],2);self.assertEqual(page['total_copies'],2)
+            self.assertEqual(page['messages'][0]['hash'],'test-b')
+            r=await self.client.get('/api/groups',params={'period':'all','channel':'#test','limit':'1','snapshot':str(page['snapshot']),'before':str(page['next_before'])})
+            page=await r.json();self.assertEqual(page['messages'][0]['hash'],'test-a');self.assertIsNone(page['next_before'])
+            r=await self.client.get('/api/groups?period=all&channel=Public&show_encrypted=1')
+            page=await r.json();self.assertEqual(page['total_messages'],2)
+            self.assertTrue(all(m['channel']=='Public' and m['status']=='decoded' for m in page['messages']))
+            r=await self.client.get('/api/groups?period=all&channel=Public&direction=tx')
+            self.assertEqual((await r.json())['total_copies'],1)
+            r=await self.client.get('/api/groups',params={'channel':'#missing'})
+            self.assertEqual(r.status,400)
