@@ -4,6 +4,8 @@ Webboard für den Paketstream eines eigenen MeshCore-Empfängers: Livekarte mit
 animierten Funkpfaden, Verkehrs-Heatmap, SNR-Karte und Paketarchiv mit Zeitfiltern.
 Python/aiohttp, SQLite und Leaflet; kein Frontend-Build nötig.
 
+Die Idee zu diesem Projekt entstand durch die [MeshCore-Livekarte von DM0MAX](https://dm0max.de/live/meshcore/karte), insbesondere die Darstellung empfangener Pakete als animierte Funkpfade. Vielen Dank an DM0MAX für die Inspiration!
+
 ## API
 
 Auch im Webboard unter „Wie liest man die Karte?“ sind Repository und API-Hilfe verlinkt.
