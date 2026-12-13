@@ -30,6 +30,7 @@ import reference
 from groups import groups_api
 from collector_watchdog import CollectorWatchdog
 from api_limits import api_limit_middleware
+from hop_audit import hop_audit_middleware, ip_block_middleware, blocked_until
 from activity import Activity
 from radio_stats import RadioStats
 from pathlib import Path
@@ -411,29 +412,36 @@ async def hop_captcha_image(request):
     return web.Response(text=image,content_type='image/svg+xml',headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
 
 async def save_hop_preference(request):
+    audit=request.setdefault('hop_audit', {})
+    def reject(error, reason):
+        audit['reason']=reason
+        raise error
     if request.content_type!='application/json' or request.headers.get('X-MeshCore-Edit')!='1':
-        raise web.HTTPForbidden(text='Nur direkte Änderungen aus der Karte sind erlaubt.')
+        reject(web.HTTPForbidden(text='Nur direkte Änderungen aus der Karte sind erlaubt.'), 'request_not_allowed')
     try:data=await request.json()
-    except (ValueError,TypeError):raise web.HTTPBadRequest(text='Ungültige Eingabe')
-    if not isinstance(data,dict):raise web.HTTPBadRequest(text='Ungültige Eingabe')
+    except (ValueError,TypeError):reject(web.HTTPBadRequest(text='Ungültige Eingabe'), 'invalid_json')
+    if not isinstance(data,dict):reject(web.HTTPBadRequest(text='Ungültige Eingabe'), 'invalid_json')
     packet_id=data.get('packet_id');hop_index=data.get('hop_index');revision=data.get('revision');node_id=data.get('node_id')
     if (type(packet_id) is not int or not 1<=packet_id<=9223372036854775807 or type(hop_index) is not int or not 0<=hop_index<256
             or type(revision) is not int or revision<0 or (node_id is not None and (not isinstance(node_id,str) or not re.fullmatch(r'[0-9A-F]{64}',node_id)))):
-        raise web.HTTPBadRequest(text='Ungültige Zuordnung')
+        reject(web.HTTPBadRequest(text='Ungültige Zuordnung'), 'invalid_fields')
+    audit.update(packet_id=packet_id,hop_index=hop_index,new_node=node_id)
     key=data.get('captcha_id');answer=data.get('captcha_answer')
     if not isinstance(key,str) or len(key)>64 or not isinstance(answer,str) or len(answer)>16:
-        raise web.HTTPBadRequest(text='Captcha fehlt')
-    if not request.app['captchas'].consume(key,answer.strip(),request.cookies.get('meshcore-edit-session','')):
-        raise web.HTTPForbidden(text='Captcha falsch oder abgelaufen. Bitte neues Captcha laden.')
+        reject(web.HTTPBadRequest(text='Captcha fehlt'), 'captcha_missing')
+    captcha_result=request.app['captchas'].check(key,answer.strip(),request.cookies.get('meshcore-edit-session',''))
+    if captcha_result!='ok':
+        reject(web.HTTPForbidden(text='Captcha falsch oder abgelaufen. Bitte neues Captcha laden.'), 'captcha_'+captcha_result)
     b=request.app['board'];row=b.db.execute('SELECT * FROM packets WHERE id=?',(packet_id,)).fetchone()
-    if not row:raise web.HTTPNotFound(text='Paket nicht mehr im Archiv')
+    if not row:reject(web.HTTPNotFound(text='Paket nicht mehr im Archiv'), 'packet_missing')
     route=b.decorate(row,True)['display_route'];hops=route['hops']
-    if hop_index>=len(hops) or not hops[hop_index].get('editable'):raise web.HTTPBadRequest(text='Dieser Hop kann nicht geändert werden')
+    if hop_index>=len(hops) or not hops[hop_index].get('editable'):reject(web.HTTPBadRequest(text='Dieser Hop kann nicht geändert werden'), 'hop_not_editable')
     hop=hops[hop_index]
+    audit.update(context=hop['preference_key'],old_node=b.preferences.values.get(hop['preference_key']))
     if node_id is not None and node_id not in {n['id'] for n in hop.get('nearby_candidates',[])}:
-        raise web.HTTPBadRequest(text='Station passt nicht zu Kürzel und Bereich')
-    try:b.preferences.save(hop,node_id,packet_id,revision)
-    except ValueError as exc:raise web.HTTPConflict(text=str(exc))
+        reject(web.HTTPBadRequest(text='Station passt nicht zu Kürzel und Bereich'), 'candidate_not_allowed')
+    try:b.preferences.save(hop,node_id,packet_id,revision,audit=audit)
+    except ValueError as exc:reject(web.HTTPConflict(text=str(exc)), 'revision_conflict')
     b.display_cache.clear();b.publish('route_preferences',{'revision':b.preferences.revision})
     return web.json_response({'saved':True,'revision':b.preferences.revision,'scope':hop['hash']+' bei '+hop['preference_anchor']['name']},headers={'Cache-Control':'no-store'})
 
@@ -450,6 +458,7 @@ async def events(request):
         while True:
             try:kind,data=await asyncio.wait_for(q.get(),10)
             except asyncio.TimeoutError:kind,data='status',b.status()
+            if blocked_until(b.db,request.get('client_ip','unknown')):break
             await asyncio.wait_for(response.write(('event: '+kind+'\ndata: '+json.dumps(data,separators=(',',':'))+'\n\n').encode()),5)
     except (ConnectionError,asyncio.TimeoutError,asyncio.CancelledError):pass
     finally:b.listeners.discard(q)
@@ -469,7 +478,7 @@ async def lifecycle(app):
 # Webadressen mit den passenden Lesefunktionen verbinden.
 # Der Dienst lauscht lokal; Apache stellt ihn unter /meshcore/ bereit.
 def create_app():
-    app=web.Application(client_max_size=1024,middlewares=[api_limit_middleware()])
+    app=web.Application(client_max_size=1024,middlewares=[hop_audit_middleware(),ip_block_middleware,api_limit_middleware()])
     app['captchas']=Captchas()
     app.cleanup_ctx.append(lifecycle)
     app.router.add_get('/',index)

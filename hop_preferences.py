@@ -11,6 +11,7 @@ import math
 import secrets
 import time
 from collections import OrderedDict
+from hop_audit import init_audit, write_audit
 from decoder import distance_km, outside_map_radius, HOP_RADIUS_KM
 
 
@@ -23,11 +24,14 @@ class Preferences:
         CREATE TABLE IF NOT EXISTS hop_preference_version(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);
         INSERT OR IGNORE INTO hop_preference_version VALUES(1,0);
         ''')
+        if 'client_ip' not in {r[1] for r in db.execute('PRAGMA table_info(hop_preference_history)')}:
+            db.execute('ALTER TABLE hop_preference_history ADD COLUMN client_ip TEXT')
+        init_audit(db)
         self.values = {r[0]:r[1] for r in db.execute('SELECT context,node FROM hop_preferences')}
         self.revision = db.execute('SELECT revision FROM hop_preference_version WHERE id=1').fetchone()[0]
         db.commit()
 
-    def save(self, hop, node_id, packet_id, expected_revision):
+    def save(self, hop, node_id, packet_id, expected_revision, audit=None):
         if expected_revision != self.revision:
             raise ValueError('Die Zuordnung wurde inzwischen geändert. Paket neu öffnen.')
         key = hop['preference_key']; now = time.time(); old = self.values.get(key)
@@ -37,8 +41,10 @@ class Preferences:
             else:
                 self.db.execute('INSERT OR REPLACE INTO hop_preferences VALUES(?,?,?,?,?)',
                                 (key,hop['hash'],hop['preference_anchor']['id'],node_id,now))
-            self.db.execute('INSERT INTO hop_preference_history(context,old_node,new_node,packet_id,updated) VALUES(?,?,?,?,?)',
-                            (key,old,node_id,packet_id,now))
+            self.db.execute('INSERT INTO hop_preference_history(context,old_node,new_node,packet_id,updated,client_ip) VALUES(?,?,?,?,?,?)',
+                            (key,old,node_id,packet_id,now,(audit or {}).get('client_ip')))
+            write_audit(self.db, dict(audit or {}, outcome='accepted', reason='reset' if node_id is None else 'saved',
+                                     http_status=200, packet_id=packet_id, context=key, old_node=old, new_node=node_id))
             self.db.execute('DELETE FROM hop_preference_history WHERE id NOT IN (SELECT id FROM hop_preference_history ORDER BY id DESC LIMIT 2000)')
             self.db.execute('UPDATE hop_preference_version SET revision=revision+1 WHERE id=1')
         self.revision += 1
@@ -136,10 +142,14 @@ class Captchas:
         return task['svg']
 
     def consume(self,key,answer,session):
+        return self.check(key,answer,session)=='ok'
+
+    def check(self,key,answer,session):
         task=self.items.get(key)
-        if not task or task['session']!=session:return False
+        if not task or task['session']!=session:return 'invalid'
         del self.items[key]
-        return task['expires']>=time.monotonic() and hmac.compare_digest(task['digest'],self.digest(answer))
+        if task['expires']<time.monotonic():return 'expired'
+        return 'ok' if hmac.compare_digest(task['digest'],self.digest(answer)) else 'wrong'
 
 
 def captcha_svg(answer):

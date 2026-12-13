@@ -227,6 +227,20 @@ bei falschem/verbrauchtem/abgelaufenem Captcha (`403`) ein neues Captcha holen.
 Der Cookie-Pfad ist auf `/meshcore/` ausgelegt. Eine Änderung betrifft nur die
 Anzeige-Vermutung für dieses Kürzel beim Bezugsknoten, nicht das Funkarchiv.
 
+## Captcha-Sperren und Protokollierung
+
+Fünf falsche Antworten auf gültige Captchas innerhalb von fünf Minuten sperren
+die tatsächliche Client-IP eine Stunde lang für das Webboard. HTTP `403` mit
+`error=ip_temporarily_blocked`, `blocked_until` (Unix-Sekunden) und `Retry-After`
+zeigt diese Sperre an. Auch neue SSE-Verbindungen werden abgewiesen; bereits
+offene Streams werden beendet. Abgelaufene Captchas zählen nicht als falsche
+Antwort. Die Sperre übersteht Dienstneustarts und wird nicht durch weitere
+Anfragen verlängert.
+
+Änderungen und abgewiesene Speicherversuche werden serverseitig mit Client-IP
+protokolliert. Das Protokoll ist nicht öffentlich abrufbar. Einzelheiten und
+Administrationsbefehle: [ADMIN.md](ADMIN.md).
+
 ## Fehler
 
 `400` ungültige Eingabe, `403` Captcha/Änderungsanforderung abgelehnt,

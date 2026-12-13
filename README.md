@@ -6,6 +6,9 @@ Python/aiohttp, SQLite und Leaflet; kein Frontend-Build nötig.
 
 ## API
 
+[Änderungsprotokoll und Captcha-Sperren](ADMIN.md): fünf falsche Antworten
+in fünf Minuten sperren die tatsächliche Client-IP für eine Stunde.
+
 **[API-Dokumentation: Endpunkte, Parameter und Beispiele](API.md)**
 
 Öffentlich: `https://hamnet-bielefeld.de/meshcore/api` · JSON-Abfragen und
@@ -273,3 +276,8 @@ mit absichtlich ausbleibender Prozessmeldung in isoliertem Testdienst nachgewies
 Nachkontrolle: 41 abgefragte Gerätekonfigurationsfelder und private Identität unverändert; SQLite `quick_check` meldet `ok`. USB-Wartungszugang nach erneuter Anmeldung wieder geprüft.
 
 Die Livekarte berechnet Heartbeat- und Paketaltersanzeigen aus der Serverzeit plus monotoner Browserlaufzeit. Eine falsch gestellte oder nachgestellte Rechneruhr führt dadurch nicht mehr zu „Warte auf Heartbeat“. Echte 20 Sekunden ohne frisches Lebenszeichen werden weiterhin erkannt.
+
+Stationsfenster in Live-, Hop-, Heatmap- und SNR-Karte enthalten einen Link zum
+offiziellen MeshCore-Karteneintrag über den vollständigen öffentlichen Schlüssel.
+Die Zieladresse ist `https://map.meshcore.io/?public_key=…`; `meshcore.io/map`
+bettet diese Karte ein, reicht jedoch keine Knotenauswahl an sie weiter.
