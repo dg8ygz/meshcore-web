@@ -202,7 +202,7 @@ kein eindeutiger Kanalname. Public wird mit dem dokumentierten öffentlichen
 Standardschlüssel gelesen; Kanal-Hash, MAC und Textformat werden geprüft.
 Absendernamen und Senderzeit sind ungeprüfte Angaben im Nachrichtentext.
 Optional: `MESHCORE_PUBLIC_CHANNELS=#test,#regional` in der lokalen Environment-
-Datei aktiviert ausdrücklich bekannte öffentliche Hashtag-Kanäle (max. 32).
+Datei aktiviert ausdrücklich bekannte öffentliche Hashtag-Kanäle (max. 127).
 Es gibt keinen Import privater Kanalschlüssel und keine Sendefunktion.
 Entschlüsselte Texte werden beim Abruf berechnet, nicht zusätzlich gespeichert.
 Protokoll: https://github.com/meshcore-dev/MeshCore/blob/main/docs/companion_protocol.md

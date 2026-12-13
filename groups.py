@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from decoder import decode
 
 # MeshCore's documented PUBLIC channel key, not a device/private identity.
+MAX_PUBLIC_CHANNELS=128  # Includes the standard Public channel.
 PUBLIC_KEY=bytes.fromhex('8b3387e9c5cdea6ac9e5edbaa115cd72')
 
 def public_channels():
@@ -21,7 +22,7 @@ def public_channels():
         name=name.strip().lower()
         if re.fullmatch(r'#[a-z0-9_-]{1,31}',name) and name not in {n for n,k in channels}:
             channels.append((name,hashlib.sha256(name.encode()).digest()[:16]))
-        if len(channels)>=33:break
+        if len(channels)>=MAX_PUBLIC_CHANNELS:break
     return tuple(channels)
 
 @lru_cache(maxsize=2048)

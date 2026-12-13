@@ -39,6 +39,20 @@ class GroupDecodeTests(unittest.TestCase):
             self.assertEqual(value['channel'],'#test')
 
 
+class ChannelCapacityTests(unittest.TestCase):
+    def test_public_channel_list_is_not_truncated_at_32(self):
+        names=[f'#channel{i}' for i in range(86)]
+        with patch.dict('os.environ',{'MESHCORE_PUBLIC_CHANNELS':','.join(names)}):
+            channels=public_channels()
+        self.assertEqual(len(channels),87)
+        self.assertEqual(channels[-1][0],names[-1])
+        value=group_content(packet(key=hashlib.sha256(names[-1].encode()).digest()[:16]),channels)
+        self.assertEqual(value['channel'],names[-1])
+    def test_capacity_stays_bounded(self):
+        with patch.dict('os.environ',{'MESHCORE_PUBLIC_CHANNELS':','.join(f'#channel{i}' for i in range(200))}):
+            self.assertEqual(len(public_channels()),128)
+
+
 class GroupApiTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.db=sqlite3.connect(':memory:');self.db.row_factory=sqlite3.Row
