@@ -315,3 +315,12 @@ Messhistorie wird ab Einführung der Stats-Seite sieben Tage lang gespeichert;
 den aktuellen Collector- und Radiozustand. Die Aggregation wird 30 Sekunden
 zwischengespeichert, die HTTP-Antwort ist `no-store`. Es gelten die vorhandenen
 API-Limits. Die Seite `/stats` verwendet kurze HTTP-Abrufe ohne SSE-Abhängigkeit.
+
+`type_history` liefert unabhängig von `period` die vier häufigsten erkannten
+Pakettypen als Zeitverlauf: letzte 168 volle Stunden plus laufende Stunde.
+`types` enthält `kind`, `label` und `total`; `series` enthält für jede Stunde
+`time` und Zähler `type_<kind>`. RX und TX werden addiert. Gleichstände werden
+nach Typnummer aufgelöst; unbekannte/nicht dekodierbare Pakete gehören nicht
+zu dieser Top-4-Auswahl. `history_since` markiert den Beginn der verfügbaren
+Stundensummen. Die erste erfasste und laufende Stunde können unvollständig sein.
+Die Summen bleiben in `packet_hourly` unabhängig vom Rohpaketlimit erhalten.

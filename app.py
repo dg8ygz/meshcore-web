@@ -285,6 +285,7 @@ class Board:
         p.update({'raw':obj.get('raw'),'seq':seq,'boot':boot,'device_ts':obj['ts'],'uptime_ms':obj['uptime_ms'],'rssi':obj.get('rssi'),'snr':obj.get('snr')})
         cursor=self.db.execute('INSERT OR IGNORE INTO packets(received,boot,seq,direction,kind,hash,data) VALUES(?,?,?,?,?,?,?)',(now,boot,seq,obj['dir'],p['kind'],p['packet_hash'],json.dumps(p,separators=(',',':'))))
         if not cursor.rowcount: self.duplicates+=1;return
+        self.statistics.record_packet(now,p['kind'],obj['dir'])
         if self.boot==boot and self.last_seq is not None and seq>self.last_seq+1:self.gaps+=seq-self.last_seq-1
         self.boot=boot;self.last_seq=seq;self.last_packet=now
         nodes_changed=self.remember_path(p.get('path',[]) if obj['dir']=='rx' and p.get('route')=='flood' else [],now)

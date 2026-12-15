@@ -106,3 +106,10 @@ Funkzeitdifferenz. Fehlende Messungen erscheinen als Lücken.
 Es ist kein Firmwareupdate nötig, sofern der Heartbeat bereits
 `radio.tx_air_secs`, `radio.rx_air_secs` und `radio.noise_floor` liefert.
 Nicht vorhandene Geräte-Zähler werden nicht ergänzt oder als Null angezeigt.
+
+Der Sieben-Tage-Verlauf verwendet zusätzlich `packet_hourly` und `stats_meta`.
+Beim ersten Start werden vorhandene Rohpakete einmalig zu Stundensummen
+zusammengefasst. Neue eindeutige Pakete erhöhen die Summen in derselben
+Transaktion; Neustarts und doppelte Geräte-Sequenzen zählen nicht doppelt.
+Die Stundensummen bleiben unabhängig vom Rohpaketlimit sieben Tage plus
+laufende Stunde erhalten. Bereits gelöschte Historie wird nicht rekonstruiert.

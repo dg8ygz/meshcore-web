@@ -25,6 +25,8 @@ nicht einzeln. Zugriff auf den RAK oder dessen Geräteport ist dafür nicht nöt
 - **Stats** (`/stats`): RX/TX-Funkzeit, Rauschpegel in dBm, Paketaufkommen und
   Pakettypen für Stunde, Tag oder Woche. Kurven einzeln ausblenden; Werte mit
   Maus oder Zeitregler ablesen. Funkhistorie ab Einrichtung, sieben Tage Speicherung.
+  Die vier häufigsten Pakettypen erscheinen zusätzlich als Stundenverlauf über
+  sieben Tage plus laufende Stunde, unabhängig vom allgemeinen Zeitraumfilter.
   Gestaltung der Statistik inspiriert vom OpenHop-Dashboard.
 
 - RX/TX-Paketliste, Rohpakete im Detail und Zeitfilter Stunde/Tag/Woche/komplett.

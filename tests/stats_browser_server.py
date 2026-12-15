@@ -21,6 +21,9 @@ for i in range(1440):
     for j in range(4+i%8):
         board.db.execute('INSERT INTO packets(received,boot,seq,direction,kind,hash,data) VALUES(?,?,?,?,?,?,?)',
                          (stamp,1,i*20+j,'tx' if j==0 else 'rx',[0,2,4,5,7,8][j%6],str(i*20+j),'{}'))
+board.db.execute("DELETE FROM stats_meta WHERE key='hourly_seeded'");board.db.commit()
+from board_stats import Statistics
+board.statistics=Statistics(board.db)
 board.db.commit();board.radio.current=board.statistics.latest();board.connected=True;board.last_heartbeat=now
 board.heartbeat=dict(dropped=0,boot=1)
 app=create_app();app.cleanup_ctx.clear();app['board']=board

@@ -11,11 +11,58 @@ class Statistics:
         self.db = db
         self.cache = {}
         self.last_cleanup = 0
+        self.type_cache = None
         db.execute('''CREATE TABLE IF NOT EXISTS radio_history(
             received REAL PRIMARY KEY, boot INTEGER NOT NULL,
             tx_air_secs INTEGER NOT NULL, rx_air_secs INTEGER NOT NULL,
             noise_floor REAL, window_seconds REAL, tx_percent REAL, rx_percent REAL)''')
         db.commit()
+
+        db.executescript('''
+            CREATE TABLE IF NOT EXISTS packet_hourly(
+                hour INTEGER NOT NULL, kind INTEGER NOT NULL, direction TEXT NOT NULL,
+                count INTEGER NOT NULL, PRIMARY KEY(hour,kind,direction));
+            CREATE TABLE IF NOT EXISTS stats_meta(key TEXT PRIMARY KEY,value REAL);
+        ''')
+        if not db.execute("SELECT 1 FROM stats_meta WHERE key='hourly_seeded'").fetchone():
+            db.execute("INSERT INTO packet_hourly SELECT CAST(received/3600 AS INTEGER)*3600,kind,direction,COUNT(*) FROM packets GROUP BY 1,2,3")
+            oldest = db.execute('SELECT MIN(received) FROM packets').fetchone()[0]
+            if oldest is not None:
+                db.execute("INSERT INTO stats_meta VALUES('hourly_since',?)", (oldest,))
+            db.execute("INSERT INTO stats_meta VALUES('hourly_seeded',1)")
+            db.commit()
+
+    def record_packet(self, received, kind, direction):
+        """Called only after a new unique packet insert; shares its transaction."""
+        hour = int(received // 3600) * 3600
+        self.db.execute('''INSERT INTO packet_hourly VALUES(?,?,?,1)
+            ON CONFLICT(hour,kind,direction) DO UPDATE SET count=count+1''', (hour,kind,direction))
+        self.db.execute("INSERT OR IGNORE INTO stats_meta VALUES('hourly_since',?)", (received,))
+        self.db.execute('DELETE FROM packet_hourly WHERE hour<?', (hour-604800,))
+
+    def type_history(self, now):
+        """168 complete hours plus the running hour, independent of raw retention."""
+        if self.type_cache and 0 <= now-self.type_cache['generated_at'] < 30:
+            return self.type_cache
+        start = int(now // 3600)*3600 - 604800
+        points = [dict(time=start+i*3600) for i in range(169)]
+        rows = list(self.db.execute("SELECT hour,kind,SUM(count) AS count FROM packet_hourly WHERE hour>=? AND hour<=? AND direction IN ('rx','tx') GROUP BY hour,kind", (start,now)))
+        totals = {}
+        for row in rows:
+            if row['kind'] in TYPES:
+                totals[row['kind']] = totals.get(row['kind'],0)+row['count']
+        top = sorted(totals,key=lambda k:(-totals[k],k))[:4]
+        for point in points:
+            for kind in top:point['type_'+str(kind)] = 0
+        for row in rows:
+            if row['kind'] in top:
+                points[int((row['hour']-start)//3600)]['type_'+str(row['kind'])] = row['count']
+        since = self.db.execute("SELECT value FROM stats_meta WHERE key='hourly_since'").fetchone()
+        output = dict(start=start,end=now,bucket_seconds=3600,period='week',generated_at=now,
+                      history_since=since[0] if since else None,series=points,
+                      types=[dict(kind=k,label=TYPES[k],total=totals[k]) for k in top])
+        self.type_cache = output
+        return output
 
     def latest(self):
         row = self.db.execute('SELECT * FROM radio_history ORDER BY received DESC LIMIT 1').fetchone()
@@ -99,6 +146,7 @@ class Statistics:
         result = dict(period=period, generated_at=now, start=start, end=now, bucket_seconds=step,
                       counts=totals, total=sum(totals.values()), packet_history_since=oldest,
                       radio_history_since=first_radio, series=series,
-                      types=sorted(types.values(), key=lambda item: (-item['total'], item['kind'])))
+                      types=sorted(types.values(), key=lambda item: (-item['total'], item['kind'])),
+                      type_history=self.type_history(now))
         self.cache[period] = result
         return result

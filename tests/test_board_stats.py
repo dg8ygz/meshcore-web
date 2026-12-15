@@ -43,6 +43,32 @@ class StatsTests(unittest.TestCase):
         self.stats.cache.clear()
         self.assertEqual(self.stats.summary('day',100000)['packet_history_since'],99990)
 
+    def test_top_four_hourly_history_and_ties(self):
+        now=1000000
+        for kind,count in [(0,8),(2,6),(4,5),(5,5),(8,3),(-1,20),(14,30)]:
+            for i in range(count):self.stats.record_packet(now-3600-i,kind,'tx' if i%2 else 'rx')
+        result=self.stats.type_history(now)
+        self.assertEqual(len(result['series']),169)
+        self.assertEqual([t['kind'] for t in result['types']],[0,2,4,5])
+        for item in result['types']:
+            self.assertEqual(sum(p['type_'+str(item['kind'])] for p in result['series']),item['total'])
+        self.assertTrue(all('type_8' not in p for p in result['series']))
+        self.assertEqual(self.stats.summary('hour',now)['type_history'],self.stats.summary('week',now)['type_history'])
+
+    def test_hourly_seed_restart_and_raw_retention(self):
+        self.db.executemany('INSERT INTO packets VALUES(?,?,?)',[(100000,'rx',0),(100020,'tx',0),(200000,'rx',2)])
+        self.db.execute("DELETE FROM stats_meta WHERE key='hourly_seeded'")
+        seeded=Statistics(self.db)
+        self.assertEqual(seeded.type_history(201000)['types'][0]['total'],2)
+        self.db.execute('DELETE FROM packets');self.db.commit()
+        reopened=Statistics(self.db)
+        self.assertEqual(sum(t['total'] for t in reopened.type_history(201000)['types']),3)
+        reopened.record_packet(201000,5,'rx');self.db.commit()
+        reopened.type_cache=None
+        self.assertEqual(sum(t['total'] for t in reopened.type_history(201000)['types']),4)
+        reopened.record_packet(1000000,5,'rx')
+        self.assertEqual(self.db.execute('SELECT SUM(count) FROM packet_hourly').fetchone()[0],1)
+
     def sample(self, when, boot=1, tx=10, rx=20, noise=-110, window=None, txp=None, rxp=None):
         return dict(updated=when,boot=boot,tx_air_secs=tx,rx_air_secs=rx,noise_floor=noise,
                     window_seconds=window,tx_percent=txp,rx_percent=rxp)
@@ -88,6 +114,10 @@ class StatsTests(unittest.TestCase):
             heartbeat['radio'].update(tx_air_secs=6,rx_air_secs=12)
             with patch('app.time.time',return_value=1060):board.receive(heartbeat)
             self.assertEqual(board.statistics.latest()['tx_percent'],10)
+            packet=dict(v=1,type='packet',boot=1,seq=1,dir='rx',ts=0,uptime_ms=1,rssi=-100,snr=5,raw='15001234')
+            with patch('app.time.time',return_value=1070):
+                board.receive(packet);board.receive(packet)
+            self.assertEqual(board.db.execute('SELECT SUM(count) FROM packet_hourly').fetchone()[0],1)
             board.db.close()
             board=Board()
             self.assertEqual(board.radio.previous['noise_floor'],-115)
