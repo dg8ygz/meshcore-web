@@ -93,3 +93,16 @@ Prüfung: `python -m unittest discover -s tests -q` und
 Binärformat, negative SNR-Werte, Hashbreiten, Archivdaten, Empfangsrichtung,
 unbekannte Sender, Mehrdeutigkeiten, Discovery-Zeitfenster und Trace-Duplikate.
 Der Browsertest prüft Filter, Pfeile, fehlende Strecken, sichere Stationsnamen und Mobilansicht.
+
+## Funkstatistik
+
+Beim Start wird die Tabelle `radio_history` automatisch ergänzt; bestehende
+Pakete bleiben erhalten. Vor einem Update ein SQLite-Onlinebackup erstellen.
+Etwa ein Messstand pro Minute, sieben Tage Aufbewahrung (rund 11.000 Zeilen).
+Der letzte Stand wird nach Dienstneustarts wieder geladen. Bootwechsel,
+Zählerrücksprünge und Abstände außerhalb 30–180 Sekunden ergeben keine
+Funkzeitdifferenz. Fehlende Messungen erscheinen als Lücken.
+
+Es ist kein Firmwareupdate nötig, sofern der Heartbeat bereits
+`radio.tx_air_secs`, `radio.rx_air_secs` und `radio.noise_floor` liefert.
+Nicht vorhandene Geräte-Zähler werden nicht ergänzt oder als Null angezeigt.

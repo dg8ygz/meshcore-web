@@ -1,7 +1,7 @@
 # MeshCore Web
 
 Webboard für den Paketstream eines eigenen MeshCore-Empfängers: Livekarte mit
-animierten Funkpfaden, Verkehrs-Heatmap, SNR-Karte und Paketarchiv mit Zeitfiltern.
+animierten Funkpfaden, Verkehrs-Heatmap, SNR-Karte, Funkstatistik und Paketarchiv mit Zeitfiltern.
 Python/aiohttp, SQLite und Leaflet; kein Frontend-Build nötig.
 
 Die Idee zu diesem Projekt entstand durch die [MeshCore-Livekarte von DM0MAX](https://dm0max.de/live/meshcore/karte), insbesondere die Darstellung empfangener Pakete als animierte Funkpfade. Vielen Dank an DM0MAX für die Inspiration!
@@ -21,6 +21,11 @@ bei Überschreitung HTTP `429` mit `Retry-After`. Laufende SSE-Ereignisse zähle
 nicht einzeln. Zugriff auf den RAK oder dessen Geräteport ist dafür nicht nötig.
 
 ## Funktionen
+
+- **Stats** (`/stats`): RX/TX-Funkzeit, Rauschpegel in dBm, Paketaufkommen und
+  Pakettypen für Stunde, Tag oder Woche. Kurven einzeln ausblenden; Werte mit
+  Maus oder Zeitregler ablesen. Funkhistorie ab Einrichtung, sieben Tage Speicherung.
+  Gestaltung der Statistik inspiriert vom OpenHop-Dashboard.
 
 - RX/TX-Paketliste, Rohpakete im Detail und Zeitfilter Stunde/Tag/Woche/komplett.
 - Prüfung signierter Knoteninfos; private oder unbekannte Kanäle bleiben verschlüsselt.
@@ -287,3 +292,16 @@ Stationsfenster in Live-, Hop-, Heatmap- und SNR-Karte enthalten einen Link zum
 offiziellen MeshCore-Karteneintrag über den vollständigen öffentlichen Schlüssel.
 Die Zieladresse ist `https://map.meshcore.io/?public_key=…`; `meshcore.io/map`
 bettet diese Karte ein, reicht jedoch keine Knotenauswahl an sie weiter.
+
+## Stats prüfen
+
+```sh
+python -m unittest discover -s tests -p 'test_board_stats.py'
+# Separates Terminal: isolierte Beispieldaten, keine Funkverbindung
+PYTHONPATH=. python tests/stats_browser_server.py
+# Mit installiertem Playwright und Chromium:
+node tests/stats_browser.cjs
+```
+
+Der Browsertest prüft Desktop/Mobil, Zeitfilter, Kurvenauswahl, Tastaturbedienung,
+leere Historie und fehlgeschlagene Abrufe. Screenshots werden unter `/tmp` abgelegt.

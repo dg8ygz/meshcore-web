@@ -33,6 +33,7 @@ from api_limits import api_limit_middleware
 from hop_audit import hop_audit_middleware, ip_block_middleware, blocked_until
 from activity import Activity
 from radio_stats import RadioStats
+from board_stats import Statistics
 from pathlib import Path
 from aiohttp import web
 from decoder import decode,resolve_route,outside_map_radius
@@ -100,6 +101,9 @@ class Board:
             self.last_packet=latest['received']
         self.last_cleanup=0
         self.activity_cache={};self.activity_lock=asyncio.Lock();self.radio=RadioStats()
+        self.statistics=Statistics(self.db)
+        previous=self.statistics.latest()
+        if previous:self.radio.previous=previous;self.radio.current=previous
         self.observed={r['hash']:r['last_seen'] for r in self.db.execute('SELECT * FROM observed_hashes')}
         if not self.db.execute("SELECT 1 FROM meta WHERE key='rx_visibility_v2'").fetchone():
             # Rebuild from actual RX records; legacy metadata and TX are not evidence.
@@ -266,6 +270,7 @@ class Board:
             if isinstance(radio,dict) and all(type(radio.get(k)) is int and 0<=radio[k]<=4294967 for k in ('tx_air_secs','rx_air_secs')):
                 if not self.radio.current or self.radio.current.get('boot')!=boot or now-self.radio.current['updated']>=55:
                     self.radio.record({k:radio.get(k) for k in ('tx_air_secs','rx_air_secs','noise_floor')},boot,now)
+                    self.statistics.record(self.radio.current)
             self.publish('status',self.status());return
         if obj.get('type')!='packet' or self.heartbeat.get('boot')!=boot: raise ValueError('Paket ohne gültigen Geräte-Heartbeat')
         if obj.get('dir') not in ('rx','tx'): raise ValueError('Ungültige Richtung')
@@ -371,6 +376,13 @@ async def activity_api(request):
 async def quality_page(request):return web.FileResponse(ROOT/'static/quality.html')
 # Die HTML-Seite für die Häufigkeitskarte ausliefern.
 async def heatmap_page(request):return web.FileResponse(ROOT/'static/heatmap.html')
+async def stats_page(request):return web.FileResponse(ROOT/'static/stats.html')
+async def stats_api(request):
+    b=request.app['board']
+    try:payload=b.statistics.summary(request.query.get('period','day'))
+    except ValueError as exc:raise web.HTTPBadRequest(text=str(exc))
+    return web.json_response(dict(payload,status=b.status(),receiver=b.nodes[NODE_ID]['name']),headers={'Cache-Control':'no-store'})
+
 async def groups_page(request):return web.FileResponse(ROOT/'static/groups.html')
 # Die Paketliste nach Zeitraum und Richtung filtern; maximal 300 pro Abruf.
 # SQL-Platzhalter halten eingegebene Werte vom Datenbankbefehl getrennt.
@@ -486,6 +498,8 @@ def create_app():
     app.cleanup_ctx.append(lifecycle)
     app.router.add_get('/',index)
     app.router.add_get('/groups',groups_page)
+    app.router.add_get('/stats',stats_page)
+    app.router.add_get('/api/stats',stats_api)
     app.router.add_get('/api/groups',groups_api)
     app.router.add_get('/api/hop-captcha',hop_captcha)
     app.router.add_get('/api/hop-captcha/{id}.svg',hop_captcha_image)

@@ -76,6 +76,7 @@ Die Pfade gelten relativ zu `API_BASE`:
 | GET | `/packet/{id}` | Einzelpaket einschließlich Rohdaten und Hop-Kandidaten |
 | GET | `/activity` | Heatmap-Strecken, Nachbarn und SNR/RSSI-Auswertung |
 | GET | `/groups` | Zusammengefasste Gruppennachrichten und Kanalzähler |
+| GET | `/stats?period=day` | Funkzeit, Rauschpegel, Paketaufkommen und Pakettypen |
 | GET | `/events` | Dauerhafter SSE-Ereignisstrom |
 | GET | `/hop-captcha` | Captcha für eine gemeinsame Anzeige-Vermutung |
 | GET | `/hop-captcha/{id}.svg` | Captcha-Bild, benötigt dasselbe Session-Cookie |
@@ -294,3 +295,23 @@ Der Browsertest benötigt Playwright mit Chromium. Er prüft die Wartezeit nach
 `429`, zusammengefasste parallele Lesezugriffe, POST-Wiederholungen und das
 Captcha-Bild. Netzwerkfehler lösen keine automatische POST-Wiederholung aus.
 Die Python-Tests prüfen Zeitfenster, parallele Zugriffe und Proxy-Adressen.
+
+### Funkstatistik: `GET /api/stats?period=day`
+
+Zeiträume: `hour`, `day` (Standard), `week`; andere Werte liefern HTTP 400.
+`counts` und `types` zählen archivierte RX-/TX-Ereignisse im gewählten Zeitraum,
+inklusive erneut empfangener Funkkopien. TX umfasst Weiterleitungen und eigene
+Aussendungen. `series` enthält bis zu 336 Zeitfenster mit Paketzahlen,
+`rx_percent`, `tx_percent`, `noise` (dBm-Mittel), `noise_min`, `noise_max` und
+`measured_seconds`. Stunden-/Tages-/Wochenansichten verwenden 60/300/1800 Sekunden.
+Funkzeitanteile werden nach zeitlicher Überlappung der Messintervalle gewichtet;
+sie gelten nur für `measured_seconds`, nicht automatisch das ganze Zeitfenster.
+
+`null` bedeutet keine Messung, niemals gemessene Null. `packet_history_since`
+und `radio_history_since` benennen den ältesten verfügbaren Datensatz.
+Das Paketarchiv kann durch die Mengenbegrenzung kürzer als der Zeitraum sein.
+Messhistorie wird ab Einführung der Stats-Seite sieben Tage lang gespeichert;
+ältere Funkzeit-/Rauschwerte werden nicht geschätzt. `status` enthält zusätzlich
+den aktuellen Collector- und Radiozustand. Die Aggregation wird 30 Sekunden
+zwischengespeichert, die HTTP-Antwort ist `no-store`. Es gelten die vorhandenen
+API-Limits. Die Seite `/stats` verwendet kurze HTTP-Abrufe ohne SSE-Abhängigkeit.
