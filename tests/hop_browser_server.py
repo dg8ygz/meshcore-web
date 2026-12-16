@@ -4,6 +4,7 @@ Start: python tests/hop_browser_server.py --db /tmp/test.sqlite --port 18765
 Nur für Tests; niemals als Produktivdienst einsetzen.
 """
 import argparse
+import hashlib
 import asyncio
 import json
 from pathlib import Path
@@ -41,7 +42,7 @@ async def events(request):
             await response.write(('event: status\ndata: '+json.dumps(status())+'\n\n').encode());await asyncio.sleep(5)
     except (ConnectionError,asyncio.CancelledError):pass
     return response
-app=web.Application(client_max_size=1024);app['board']=board;app['captchas']=Captchas()
+app=web.Application(client_max_size=1024);app['board']=board;app['captchas']=Captchas();app['editor_digest']=hashlib.sha256(b'T'*32).digest()
 if options.fixed_captcha:
     from unittest.mock import patch
     original_issue=app['captchas'].issue

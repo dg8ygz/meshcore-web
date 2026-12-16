@@ -12,7 +12,7 @@
 # nicht null gemessen. Ein Knoten ist eine Station, seine id der volle Schlüssel.
 # Ein empfangenes Paket kann weitergeleitet sein: RX beweist keinen Direktkontakt.
 # Die Webseite steuert weder Sender noch Firmware. Sie liest Funkdaten und
-# speichert nach Captcha ausschließlich gemeinsame Anzeige-Vermutungen.
+# speichert mit Bearbeiter-Zugang ausschließlich gemeinsame Anzeige-Vermutungen.
 
 import asyncio
 import contextlib
@@ -26,8 +26,10 @@ import re
 from collections import Counter, OrderedDict
 import secrets
 from hop_preferences import Preferences, Captchas, infer_route
+from editor_auth import load_editor_digest, require_editor
 import reference
 from groups import groups_api
+from chat_cache import ChatCache
 from collector_watchdog import CollectorWatchdog
 from api_limits import api_limit_middleware
 from hop_audit import hop_audit_middleware, ip_block_middleware, blocked_until
@@ -410,7 +412,7 @@ async def detail(request):
     if not row:raise web.HTTPNotFound()
     return web.json_response(b.decorate(row,True))
 
-# Captcha und Speichern sind bewusst öffentlich bedienbar. JSON plus eigener
+# Lesefunktionen und Captcha sind öffentlich; Speichern benötigt Bearbeiter-Zugang. JSON plus eigener
 # Request-Header und SameSite-Cookie verhindern einfache fremde Formular-POSTs.
 # Eine erfolgreiche Eingabe ist keine persönliche Identitätsbestätigung.
 async def hop_captcha(request):
@@ -428,6 +430,7 @@ async def hop_captcha_image(request):
     return web.Response(text=image,content_type='image/svg+xml',headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
 
 async def save_hop_preference(request):
+    require_editor(request)
     audit=request.setdefault('hop_audit', {})
     def reject(error, reason):
         audit['reason']=reason
@@ -466,10 +469,15 @@ async def save_hop_preference(request):
 # dürfen weder die Aufzeichnung noch andere Browser dauerhaft blockieren.
 async def events(request):
     b=request.app['board']
-    if len(b.listeners)>=50:raise web.HTTPServiceUnavailable(text='Zu viele Liveverbindungen')
+    peer=request.get('client_ip') or request.remote
+    connections=request.app.setdefault('sse_clients',{})
+    if len(b.listeners)>=50 or connections.get(peer,0)>=4:
+        raise web.HTTPTooManyRequests(text='Zu viele Liveverbindungen',headers={'Retry-After':'10'})
     response=web.StreamResponse(headers={'Content-Type':'text/event-stream','Cache-Control':'no-cache','X-Accel-Buffering':'no'})
-    await response.prepare(request);q=asyncio.Queue(maxsize=64);b.listeners.add(q)
+    q=asyncio.Queue(maxsize=64);b.listeners.add(q)
+    connections[peer]=connections.get(peer,0)+1
     try:
+        await response.prepare(request)
         await response.write(('event: status\ndata: '+json.dumps(b.status())+'\n\n').encode())
         while True:
             try:kind,data=await asyncio.wait_for(q.get(),10)
@@ -477,7 +485,10 @@ async def events(request):
             if blocked_until(b.db,request.get('client_ip','unknown')):break
             await asyncio.wait_for(response.write(('event: '+kind+'\ndata: '+json.dumps(data,separators=(',',':'))+'\n\n').encode()),5)
     except (ConnectionError,asyncio.TimeoutError,asyncio.CancelledError):pass
-    finally:b.listeners.discard(q)
+    finally:
+        b.listeners.discard(q)
+        connections[peer]-=1
+        if connections[peer]==0:del connections[peer]
     return response
 # Die HTML-Grundseite ausliefern; JavaScript lädt anschließend ihre Daten.
 async def index(request):return web.FileResponse(ROOT/'static/index.html')
@@ -496,6 +507,9 @@ async def lifecycle(app):
 def create_app():
     app=web.Application(client_max_size=1024,middlewares=[hop_audit_middleware(),ip_block_middleware,api_limit_middleware()])
     app['captchas']=Captchas()
+    app['editor_digest']=load_editor_digest()
+    app['chat_cache']=ChatCache()
+    app['sse_clients']={}
     app.cleanup_ctx.append(lifecycle)
     app.router.add_get('/',index)
     app.router.add_get('/groups',groups_page)

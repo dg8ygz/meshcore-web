@@ -1,3 +1,4 @@
+import hashlib
 import asyncio
 import json
 import sqlite3
@@ -27,7 +28,7 @@ class AuditHttpTests(unittest.IsolatedAsyncioTestCase):
             decorate=lambda row,raw:{'display_route':infer_route(self.base,self.nodes,HOME,{'AA':[self.nodes[A],self.nodes[B]]},self.prefs)})
         trusted={'127.0.0.1','192.0.2.2'}
         app=web.Application(client_max_size=1024,middlewares=[hop_audit_middleware(trusted),ip_block_middleware,api_limit_middleware(trusted=trusted)])
-        app['board']=self.board;app['captchas']=self.captchas
+        app['board']=self.board;app['captchas']=self.captchas;app['editor_digest']=hashlib.sha256(b'T'*32).digest()
         async def ok(request):return web.json_response({'ok':True})
         app.router.add_get('/',ok);app.router.add_get('/api/state',ok)
         app.router.add_get('/api/events',events);app.router.add_get('/api/hop-captcha',hop_captcha)
@@ -35,12 +36,23 @@ class AuditHttpTests(unittest.IsolatedAsyncioTestCase):
         self.client=TestClient(TestServer(app));await self.client.start_server()
     async def asyncTearDown(self):await self.client.close();self.db.close()
     def headers(self,ip=IP):
-        return {'X-MeshCore-Edit':'1','X-Forwarded-For':'203.0.113.99,'+ip+',192.0.2.2','Cookie':'meshcore-edit-session=testsession'}
+        return {'X-MeshCore-Edit':'1','X-MeshCore-Editor-Key':'T'*32,'X-Forwarded-Proto':'https','X-Forwarded-For':'203.0.113.99,'+ip+',192.0.2.2','Cookie':'meshcore-edit-session=testsession'}
     def challenge(self):
         with patch('hop_preferences.secrets.randbelow',return_value=9):key=self.captchas.issue('testsession')
         return dict(packet_id=1,hop_index=1,node_id=B,revision=self.prefs.revision,captcha_id=key,captcha_answer='99999')
     async def post(self,data,ip=IP):return await self.client.post('/api/hop-preferences',json=data,headers=self.headers(ip))
     def rows(self):return [dict(r) for r in self.db.execute('SELECT * FROM hop_preference_audit ORDER BY id')]
+    async def test_wrong_editor_password_is_audited_and_banned_without_secrets(self):
+        headers=self.headers();headers['X-MeshCore-Editor-Key']='wrong-editor-secret'
+        data=self.challenge()
+        for _ in range(5):
+            r=await self.client.post('/api/hop-preferences',json=data,headers=headers)
+            self.assertEqual(r.status,403)
+        self.assertIn('Retry-After',r.headers)
+        self.assertTrue(blocked_until(self.db,IP))
+        self.assertNotIn('wrong-editor-secret',str(self.rows()))
+        self.assertTrue(all(row['reason']=='editor_wrong' for row in self.rows()))
+
     async def test_success_reset_real_ip_and_no_secrets(self):
         data=self.challenge();self.assertEqual((await self.post(data)).status,200)
         data2=self.challenge();data2['node_id']=None;self.assertEqual((await self.post(data2)).status,200)

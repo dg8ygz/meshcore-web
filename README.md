@@ -307,3 +307,11 @@ node tests/stats_browser.cjs
 
 Der Browsertest prüft Desktop/Mobil, Zeitfilter, Kurvenauswahl, Tastaturbedienung,
 leere Historie und fehlgeschlagene Abrufe. Screenshots werden unter `/tmp` abgelegt.
+
+
+### Sicherheit der gemeinsamen Kartenänderungen
+
+Gemeinsame Hop-Zuordnungen benötigen seit 16.12.2026 ein Bearbeiter-Passwort;
+ein gelöstes Captcha allein genügt nicht. Einrichtung: [ADMIN.md](ADMIN.md).
+Die Leseseiten bleiben öffentlich. API-, Chat- und Live-Verbindungen sind begrenzt;
+Einzelheiten stehen in [API.md](API.md).

@@ -74,7 +74,7 @@ def record_bad_captcha(db, ip):
 def blocked_response(until):
     retry = max(1, math.ceil(until-time.time()))
     return web.json_response({'error':'ip_temporarily_blocked',
-        'message':'Zugriff wegen fünf falscher Captcha-Antworten für eine Stunde gesperrt.',
+        'message':'Zugriff wegen fünf falscher Captcha- oder Passwort-Eingaben für eine Stunde gesperrt.',
         'blocked_until':until,'retry_after':retry},status=403,
         headers={'Retry-After':str(retry),'Cache-Control':'no-store'})
 
@@ -99,7 +99,7 @@ def hop_audit_middleware(trusted=None):
         try:
             db = request.app['board'].db
             with db:
-                if event['reason'] == 'captcha_wrong':
+                if event['reason'] in ('captcha_wrong', 'editor_wrong'):
                     until = record_bad_captcha(db, request['client_ip'])
                     event['blocked_until'] = until
                 write_audit(db, event)

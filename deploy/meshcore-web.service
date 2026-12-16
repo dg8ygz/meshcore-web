@@ -7,6 +7,7 @@ User=meshcore
 Group=meshcore
 WorkingDirectory=/opt/meshcore-web
 EnvironmentFile=/etc/meshcore-web.env
+LoadCredential=meshcore-editor:/etc/meshcore-editor
 ExecStart=/opt/meshcore-web/.venv/bin/python /opt/meshcore-web/app.py
 WatchdogSec=45
 NotifyAccess=main

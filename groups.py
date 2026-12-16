@@ -9,6 +9,7 @@ import struct
 import time
 from functools import lru_cache
 from aiohttp import web
+from chat_cache import ChatCache
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from decoder import decode
 
@@ -63,6 +64,12 @@ def positive_int(query,key,default,maximum=9223372036854775807):
     return int(value)
 
 async def groups_api(request):
+    cache=request.app.get('chat_cache')
+    if cache is None:
+        cache=ChatCache();request.app['chat_cache']=cache
+    return await cache.response(request, _groups_api)
+
+async def _groups_api(request):
     b=request.app['board'];q=request.query
     period=q.get('period','hour');direction=q.get('direction','all')
     if period not in ('hour','day','week','all') or direction not in ('all','rx','tx'):

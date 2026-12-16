@@ -7,7 +7,7 @@ Die IP wird über dieselbe freigegebene Proxy-Kette wie beim API-Limit bestimmt.
 
 Das Protokoll liegt ausschließlich in der lokalen SQLite-Datenbank
 `/var/lib/meshcore-web/packets.sqlite3`; es ist nicht über die öffentliche API
-abrufbar. Captcha-Antworten, Captcha-IDs, Cookies und vollständige Request-Bodys
+abrufbar. Bearbeiter-Passwörter, Captcha-Antworten, Captcha-IDs, Cookies und vollständige Request-Bodys
 werden nicht gespeichert.
 
 - `hop_preference_audit`: letzte 10.000 erfolgreiche und abgewiesene Versuche.
@@ -25,8 +25,8 @@ bereinigte Eintrag ersatzweise ins Dienstjournal geschrieben.
 
 **Fünf falsche Antworten innerhalb von 300 Sekunden sperren die Client-IP
 für 3.600 Sekunden.** Die fünfte falsche Antwort löst die Sperre sofort aus.
-Nur ein vorhandenes, noch gültiges Captcha derselben Sitzung mit falscher Antwort
-zählt. Abgelaufene, fehlende, fremde oder bereits verbrauchte Captchas werden
+Falsche Bearbeiter-Passwörter sowie vorhandene, noch gültige Captchas derselben
+Sitzung mit falscher Antwort zählen. Abgelaufene, fehlende, fremde oder bereits verbrauchte Captchas werden
 abgewiesen und protokolliert, erhöhen diesen Zähler aber nicht.
 
 Die Sperre gilt auf Anwendungsebene für alle neuen Anfragen an das Webboard,
@@ -61,7 +61,7 @@ con.close()
 PY
 ```
 
-Wichtige Gründe: `saved`, `reset`, `captcha_wrong`, `captcha_expired`,
+Wichtige Gründe: `saved`, `reset`, `editor_wrong`, `editor_required`, `editor_unconfigured`, `captcha_wrong`, `captcha_expired`,
 `captcha_invalid`, `captcha_missing`, `candidate_not_allowed`,
 `revision_conflict`, `invalid_fields`, `invalid_json`, `payload_too_large`,
 `request_not_allowed`, `rate_limit`, `ip_blocked`.
@@ -113,3 +113,30 @@ zusammengefasst. Neue eindeutige Pakete erhöhen die Summen in derselben
 Transaktion; Neustarts und doppelte Geräte-Sequenzen zählen nicht doppelt.
 Die Stundensummen bleiben unabhängig vom Rohpaketlimit sieben Tage plus
 laufende Stunde erhalten. Bereits gelöschte Historie wird nicht rekonstruiert.
+
+## Bearbeiter-Zugang
+
+Gemeinsame Hop-Zuordnungen benötigen ein zufälliges Bearbeiter-Passwort.
+Es wird nicht im Repository oder im Browser-Speicher abgelegt und nicht protokolliert.
+Die Oberfläche fragt es bei jedem Speichern ab; das Captcha bleibt eine zusätzliche
+Bedienhürde. Fünf falsche Passwort-/Captcha-Eingaben in fünf Minuten sperren die IP
+für eine Stunde. Fehlendes Passwort zählt nicht als Fehlversuch.
+
+Vor Start mit der aktualisierten systemd-Unit als root einmal einrichten:
+
+```bash
+python3 - <<'PYKEY'
+import os, secrets
+fd = os.open('/etc/meshcore-editor', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+with os.fdopen(fd, 'w') as stream:
+    stream.write(secrets.token_urlsafe(32) + '\n')
+PYKEY
+systemctl daemon-reload
+systemctl restart meshcore-web
+```
+
+Eine vorhandene Datei wird absichtlich nicht überschrieben. Das Passwort kann
+root mit `cat /etc/meshcore-editor` anzeigen. systemd reicht es mit `LoadCredential`
+an den Dienst weiter; die Anwendung hält nur einen Vergleichsdigest. Für einen
+Passwortwechsel die Datei sicher ersetzen und den Dienst neu starten.
+Zum Bearbeiten HTTPS oder einen auf localhost endenden SSH-Tunnel verwenden.

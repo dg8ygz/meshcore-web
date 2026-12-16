@@ -1,3 +1,4 @@
+import hashlib
 import copy
 import json
 import sqlite3
@@ -120,7 +121,7 @@ class PreferenceHttpTests(unittest.IsolatedAsyncioTestCase):
         self.captchas=Captchas();self.messages=[]
         self.board=SimpleNamespace(db=self.db,preferences=self.prefs,display_cache={},publish=lambda *args:self.messages.append(args),
               decorate=lambda row,raw:{'display_route':infer_route(self.base,self.nodes,HOME,{'AA':[self.nodes[A],self.nodes[B]]},self.prefs)})
-        app=web.Application(client_max_size=1024);app['board']=self.board;app['captchas']=self.captchas
+        app=web.Application(client_max_size=1024);app['board']=self.board;app['captchas']=self.captchas;app['editor_digest']=hashlib.sha256(b'T'*32).digest()
         app.router.add_get('/meshcore/api/hop-captcha',hop_captcha)
         app.router.add_get('/meshcore/api/hop-captcha/{id}.svg',hop_captcha_image)
         app.router.add_post('/meshcore/api/hop-preferences',save_hop_preference)
@@ -132,7 +133,7 @@ class PreferenceHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('HttpOnly',r.headers['Set-Cookie']);self.assertIn('SameSite=Strict',r.headers['Set-Cookie'])
         image=await self.client.get('/meshcore/'+d['image']);self.assertEqual(image.status,200)
         return {'packet_id':1,'hop_index':1,'node_id':B,'revision':self.prefs.revision,'captcha_id':d['id'],'captcha_answer':'11111'}
-    async def post(self,data,header=True):return await self.client.post('/meshcore/api/hop-preferences',json=data,headers={'X-MeshCore-Edit':'1'} if header else {})
+    async def post(self,data,header=True):return await self.client.post('/meshcore/api/hop-preferences',json=data,headers={'X-MeshCore-Edit':'1','X-MeshCore-Editor-Key':'T'*32,'X-Forwarded-Proto':'https'} if header else {})
     async def test_captcha_required_and_post_without_custom_header_denied(self):
         data=await self.challenge();self.assertEqual((await self.post(data,False)).status,403)
         data['captcha_answer']='00000';self.assertEqual((await self.post(data)).status,403)
@@ -149,3 +150,24 @@ class PreferenceHttpTests(unittest.IsolatedAsyncioTestCase):
     async def test_large_id_and_large_body_are_bounded(self):
         data=await self.challenge();data['packet_id']=2**64;self.assertEqual((await self.post(data)).status,400)
         data['captcha_answer']='1'*2000;self.assertEqual((await self.post(data)).status,413)
+
+    async def test_valid_captcha_without_editor_cannot_change_shared_map(self):
+        data=await self.challenge()
+        for key in ('', 'incorrect'):
+            r=await self.client.post('/meshcore/api/hop-preferences',json=data,
+                headers={'X-MeshCore-Edit':'1','X-MeshCore-Editor-Key':key})
+            self.assertEqual(r.status,403)
+            self.assertFalse(self.prefs.values)
+        self.assertEqual((await self.post(data)).status,200)
+
+    async def test_http_proxy_cannot_receive_editor_password(self):
+        data=await self.challenge()
+        r=await self.client.post('/meshcore/api/hop-preferences',json=data,
+            headers={'X-MeshCore-Edit':'1','X-MeshCore-Editor-Key':'T'*32,'X-Forwarded-For':'192.0.2.1'})
+        self.assertEqual(r.status,403)
+        self.assertFalse(self.prefs.values)
+
+    async def test_missing_credential_fails_closed(self):
+        self.client.server.app['editor_digest']=None
+        self.assertEqual((await self.post(await self.challenge())).status,503)
+        self.assertFalse(self.prefs.values)

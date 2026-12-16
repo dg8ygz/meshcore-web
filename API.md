@@ -243,15 +243,16 @@ Historienlücke. Der Proxy darf `text/event-stream` nicht komprimieren/puffern.
 
 ### Anzeige-Vermutungen ändern
 
-Diese drei Endpunkte werden von der Kartenoberfläche benutzt. Ein Captcha ist
-keine Benutzeranmeldung. Die Änderung gilt gemeinsam für alle Besucher.
+Gemeinsame Änderungen benötigen zusätzlich ein Bearbeiter-Passwort. Lesen und
+lokale Vorschauen bleiben öffentlich. Ein Captcha allein berechtigt nicht zum Speichern.
 
 1. Paketdetail laden und einen Hop mit `editable=true` auswählen.
 2. `GET /hop-captcha`: liefert `id`, `image`, `expires_seconds` (180) und setzt
    `meshcore-edit-session`. `image` ist relativ zur Webboard-Basis, nicht zur API-Basis.
 3. Bild mit demselben Cookie laden und Captcha manuell beantworten.
 4. `POST /hop-preferences`, Content-Type `application/json`, Header
-   `X-MeshCore-Edit: 1`, dasselbe Cookie. JSON-Felder: `packet_id` (Integer),
+   `X-MeshCore-Edit: 1`, `X-MeshCore-Editor-Key: <Bearbeiter-Passwort>`, dasselbe Cookie.
+   Nur über HTTPS oder einen lokalen SSH-Tunnel senden. JSON-Felder: `packet_id` (Integer),
    `hop_index` (nullbasierter Integer), `node_id` (64-stellige Großbuchstaben-Hex-ID
    aus `nearby_candidates` oder `null` für Automatik), `revision` aus
    `preference_revision`, `captcha_id`, `captcha_answer` (Zeichenfolge).
@@ -263,7 +264,7 @@ Anzeige-Vermutung für dieses Kürzel beim Bezugsknoten, nicht das Funkarchiv.
 
 ## Captcha-Sperren und Protokollierung
 
-Fünf falsche Antworten auf gültige Captchas innerhalb von fünf Minuten sperren
+Fünf falsche Bearbeiter-Passwörter oder Antworten auf gültige Captchas innerhalb von fünf Minuten sperren
 die tatsächliche Client-IP eine Stunde lang für das Webboard. HTTP `403` mit
 `error=ip_temporarily_blocked`, `blocked_until` (Unix-Sekunden) und `Retry-After`
 zeigt diese Sperre an. Auch neue SSE-Verbindungen werden abgewiesen; bereits
@@ -279,7 +280,9 @@ Administrationsbefehle: [ADMIN.md](ADMIN.md).
 
 `400` ungültige Eingabe, `403` Captcha/Änderungsanforderung abgelehnt,
 `404` Paket/Captcha fehlt, `409` veraltete Revision, `413` JSON größer als 1 KiB,
-`429` API-Limit oder Captcha-Limit, `503` zu viele SSE-Verbindungen.
+`429` API-, Captcha- oder SSE-Limit, `503` Bearbeiter-Zugang nicht eingerichtet oder Auswertung ausgelastet.
+SSE ist auf vier Verbindungen je IP und insgesamt 50 begrenzt. Chat-Auswertungen
+werden für 15 Sekunden geteilt zwischengespeichert (maximal 4 MiB).
 Nur das allgemeine API-Limit garantiert den oben beschriebenen JSON-Fehler und
 `Retry-After`; andere Fehlermeldungen können Klartext sein. HTTP-Status prüfen,
 bevor eine Fehlerantwort als JSON gelesen wird.

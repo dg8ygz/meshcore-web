@@ -1,0 +1,28 @@
+const assert=require('node:assert/strict');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
+const base=process.env.TEST_URL||'http://127.0.0.1:18767/meshcore/';
+if(!['127.0.0.1','localhost'].includes(new URL(base).hostname))throw Error('Isolated fixture server required');
+(async()=>{const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+try{for(const width of [1440,390]){
+ const context=await browser.newContext({viewport:{width,height:900}});const page=await context.newPage();const errors=[];
+ page.on('pageerror',e=>errors.push(e.message));await page.route('https://tile.openstreetmap.org/**',r=>r.abort());
+ await page.goto(base);await page.waitForFunction(()=>packets.length>0);await page.evaluate(()=>showPacket(1));await page.locator('[data-hop-index="1"]').click();
+ await page.locator('#hop-panel input[type=radio]').nth(1).check();await page.waitForFunction(()=>document.querySelector('.captcha-image')?.naturalWidth>0);
+ await page.locator('input[type=password]').fill('wrong-editor');await page.locator('.hop-save-form input[type=text]').fill('11111');
+ await page.getByRole('button',{name:'Dauerhaft für alle speichern',exact:true}).click();await page.locator('.hop-feedback').filter({hasText:'Passwort ungültig'}).waitFor();
+ assert.notEqual((await page.evaluate(()=>api('packet/1'))).display_route.hops[1].method,'saved_preference');
+ await page.waitForFunction(()=>!document.querySelector('.hop-save-form button[type=submit]').disabled);
+ await page.locator('input[type=password]').fill('T'.repeat(32));await page.locator('.hop-save-form input[type=text]').fill('11111');
+ await page.getByRole('button',{name:'Dauerhaft für alle speichern',exact:true}).click();await page.locator('.hop-success').waitFor();
+ assert.equal((await page.evaluate(()=>api('packet/1'))).display_route.hops[1].method,'saved_preference');
+ const other=await browser.newContext();const reader=await other.newPage();await reader.route('https://tile.openstreetmap.org/**',r=>r.abort());await reader.goto(base);await reader.waitForFunction(()=>packets.length>0);
+ assert.equal((await reader.evaluate(()=>api('packet/1'))).display_route.hops[1].method,'saved_preference');await other.close();
+ if(!await page.locator('#hop-panel').isVisible())await page.locator('[data-hop-index="1"]').click();await page.getByRole('button',{name:'Gespeicherte Wahl auf Automatik zurückstellen',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelector('.captcha-image')?.naturalWidth>0);
+ await page.waitForFunction(()=>!document.querySelector('.hop-save-form button[type=submit]').disabled);
+ await page.locator('input[type=password]').fill('T'.repeat(32));await page.locator('.hop-save-form input[type=text]').fill('11111');
+ await page.getByRole('button',{name:'Dauerhaft für alle speichern',exact:true}).click();await page.locator('.hop-success').waitFor();
+ assert.notEqual((await page.evaluate(()=>api('packet/1'))).display_route.hops[1].method,'saved_preference');
+ assert.equal(await page.evaluate(()=>window.injected),undefined);assert.deepEqual(errors,[]);
+ assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));console.log('PASS editor authentication, shared read, reset, no script injection, width='+width);await context.close();
+}}finally{await browser.close()}})().catch(e=>{console.error(e);process.exit(1)});

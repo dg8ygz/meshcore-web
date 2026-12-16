@@ -158,7 +158,7 @@ function renderHopCandidates(p){
  const view=packetView,hops=displayRoute(p).hops||[];
  const section=el('section','hop-explorer'),nav=el('nav','hop-nav'),list=el('ol','hop-strip');
  nav.setAttribute('aria-label','Paketpfad: Hop für Details auswählen');nav.append(list);
- section.append(el('h3','','Vermuteter Paketpfad'),el('p','hop-explanation','Die Karte verwendet automatisch passende Vermutungen. Kürzel anklicken, um eine andere Station mit Captcha dauerhaft für alle Besucher zu speichern.'),nav);
+ section.append(el('h3','','Vermuteter Paketpfad'),el('p','hop-explanation','Die Karte verwendet automatisch passende Vermutungen. Kürzel anklicken, um eine andere Station mit Bearbeiter-Passwort dauerhaft für alle Besucher zu speichern.'),nav);
  const panel=el('div','hop-panel');panel.id='hop-panel';panel.hidden=true;
  const controls=el('div','hop-controls'),show=el('button','mapbutton','Vermuteten Verlauf auf Karte anzeigen');
  show.id='showpackethops';show.type='button';show.onclick=()=>showPacketHops(p);
@@ -182,7 +182,7 @@ function renderHopCandidates(p){
   if(!h.editable){
    panel.append(el('p','',h.state==='probable'?'Regional vermutete Zuordnung.':h.state==='signed'?'Signierte Knoteninfo; Position vom Knoten gemeldet.':h.node?'Eigene Station aus dem lokalen Empfangs-/Sendekontext.':'Keine räumlich passende Station bekannt.'));return;
   }
-  panel.append(el('p','',h.method==='saved_preference'?'Gespeicherte Besucherwahl · weiterhin eine Vermutung.':h.method==='automatic_last_known'?'Automatik: nächster Kandidat bis 200 km vom letzten bekannten Hop · weiterhin eine Vermutung.':h.method==='automatic_hint'?'Automatik: bevorzugter Stationshinweis · weiterhin eine Vermutung.':h.node?'Automatik: räumlich naheliegender Kandidat · weiterhin eine Vermutung.':'Automatik konnte keinen angrenzenden Kandidaten auswählen.'),
+  panel.append(el('p','',h.method==='saved_preference'?'Gespeicherte Bearbeiterwahl · weiterhin eine Vermutung.':h.method==='automatic_last_known'?'Automatik: nächster Kandidat bis 200 km vom letzten bekannten Hop · weiterhin eine Vermutung.':h.method==='automatic_hint'?'Automatik: bevorzugter Stationshinweis · weiterhin eine Vermutung.':h.node?'Automatik: räumlich naheliegender Kandidat · weiterhin eine Vermutung.':'Automatik konnte keinen angrenzenden Kandidaten auswählen.'),
    el('p','hop-scope','Gilt dauerhaft für '+h.hash+' beim Bezugsknoten '+h.preference_anchor.name+' — auch in anderen Paketen und für andere Besucher.'));
   if(h.preference_warning)panel.append(el('p','hop-caution',h.preference_warning));
   const candidates=h.nearby_candidates||[];
@@ -204,7 +204,8 @@ function renderHopCandidates(p){
    img.alt='Captcha: fünf abgebildete Ziffern eingeben';img.width=230;img.height=64;
    const label=el('label','','Captcha'),answer=el('input');answer.type='text';answer.inputMode='numeric';answer.autocomplete='off';answer.pattern='[0-9]{5}';answer.maxLength=5;answer.required=true;label.append(answer);
    const submit=el('button','mapbutton','Dauerhaft für alle speichern'),reload=el('button','iconbutton','Neues Captcha'),feedback=el('p','hop-feedback');submit.type='submit';submit.disabled=true;reload.type='button';feedback.setAttribute('role','status');
-   form.append(caption,img,label,submit,reload,feedback);savebox.append(form);
+   const editorLabel=el('label','','Bearbeiter-Passwort'),editor=el('input');editor.type='password';editor.autocomplete='current-password';editor.required=true;editor.maxLength=128;editorLabel.append(editor);
+   form.append(caption,editorLabel,img,label,submit,reload,feedback);savebox.append(form);
    async function loadCaptcha(force=false){
     submit.disabled=true;reload.disabled=true;
     try{if(force||!captcha)captcha=await api('hop-captcha');if(!form.isConnected)return;await meshApiImage(img,captcha.image);if(!form.isConnected)return;answer.value='';submit.disabled=false;}
@@ -212,10 +213,12 @@ function renderHopCandidates(p){
    }
    reload.onclick=()=>loadCaptcha(true);
    form.onsubmit=async e=>{
-    e.preventDefault();if(!captcha)return;submit.disabled=true;reload.disabled=true;feedback.textContent='Speichere …';
+    e.preventDefault();if(!captcha)return;
+    if(location.protocol!=='https:'&&!['localhost','127.0.0.1','[::1]'].includes(location.hostname)){feedback.textContent='Zum Speichern bitte HTTPS oder einen lokalen SSH-Tunnel verwenden.';return;}
+    submit.disabled=true;reload.disabled=true;feedback.textContent='Speichere …';
     try{
-     const response=await meshApiFetch('api/hop-preferences',{method:'POST',headers:{'Content-Type':'application/json','X-MeshCore-Edit':'1'},body:JSON.stringify({packet_id:p.id,hop_index:i,node_id:nodeId,revision:h.preference_revision,captcha_id:captcha.id,captcha_answer:answer.value})});
-     captcha=null;if(!response.ok)throw Error(await response.text());
+     const response=await meshApiFetch('api/hop-preferences',{method:'POST',headers:{'Content-Type':'application/json','X-MeshCore-Edit':'1','X-MeshCore-Editor-Key':editor.value},body:JSON.stringify({packet_id:p.id,hop_index:i,node_id:nodeId,revision:h.preference_revision,captcha_id:captcha.id,captcha_answer:answer.value})});
+     editor.value='';captcha=null;if(!response.ok)throw Error(await response.text());
      const result=await response.json();view.choices.clear();await showPacket(p.id);await loadState();
      if($('detail').open&&$('detailtitle').textContent==='Paket #'+p.id){const note=el('p','hop-success','Dauerhaft gespeichert: '+result.scope);note.setAttribute('role','status');$('detailbody').prepend(note);}
     }catch(error){feedback.textContent=error.message;captcha=null;await loadCaptcha(true);}finally{submit.disabled=false;reload.disabled=false;}

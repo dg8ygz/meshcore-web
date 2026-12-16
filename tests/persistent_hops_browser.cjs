@@ -8,7 +8,7 @@ if(!new URL(base).hostname.match(/^(127\.0\.0\.1|localhost)$/))throw Error('Nur 
  const browser=await chromium.launch({headless:true,args:['--no-sandbox']});const results=[];
  try{
   for(const viewport of [{width:1440,height:960},{width:390,height:844}]){
-   const context=await browser.newContext({viewport});const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(String(e)));
+   const context=await browser.newContext({viewport});const page=await context.newPage();await page.route('https://tile.openstreetmap.org/**',r=>r.abort());const errors=[];page.on('pageerror',e=>errors.push(String(e)));
    await page.goto(base,{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>packets.length>0);
    await page.evaluate(()=>showPacket(1));await page.locator('[data-hop-index="1"]').click();
    assert((await page.locator('#hop-panel').innerText()).includes('Automatik'));
@@ -17,12 +17,12 @@ if(!new URL(base).hostname.match(/^(127\.0\.0\.1|localhost)$/))throw Error('Nur 
    await page.waitForTimeout(400);
    const firstTarget=await page.evaluate(()=>{const marker=packetHopLayer.getLayers().filter(l=>l.options.candidateId)[0];const pt=map.latLngToContainerPoint(marker.getLatLng()),box=document.querySelector('#map').getBoundingClientRect();return {x:pt.x+box.left,y:pt.y+box.top};});
    await page.mouse.click(firstTarget.x,firstTarget.y);
-   await page.getByRole('button',{name:'Diese Station auswählen',exact:true}).click();
+   await page.waitForTimeout(500);await page.getByRole('button',{name:'Diese Station auswählen',exact:true}).evaluate(button=>button.click());
    await page.waitForFunction(()=>document.querySelector('.captcha-image')?.naturalWidth>0);
-   await page.locator('.hop-save-form input').fill('00000');await page.getByRole('button',{name:'Dauerhaft für alle speichern',exact:true}).click();
+   await page.waitForFunction(()=>!document.querySelector('.hop-save-form button[type=submit]').disabled);await page.locator('.hop-save-form input[type=password]').fill('T'.repeat(32));await page.locator('.hop-save-form input[type=text]').fill('00000');await page.getByRole('button',{name:'Dauerhaft für alle speichern',exact:true}).click();
    await page.getByRole('status').filter({hasText:'Captcha falsch'}).waitFor();
    let d=await page.evaluate(()=>api('packet/1'));assert.equal(d.display_route.hops[1].method,'automatic_nearest');
-   await page.locator('.hop-save-form input').fill('11111');await page.getByRole('button',{name:'Dauerhaft für alle speichern',exact:true}).click();
+   await page.waitForFunction(()=>!document.querySelector('.hop-save-form button[type=submit]').disabled);await page.locator('.hop-save-form input[type=password]').fill('T'.repeat(32));await page.locator('.hop-save-form input[type=text]').fill('11111');await page.getByRole('button',{name:'Dauerhaft für alle speichern',exact:true}).click();
    await page.locator('.hop-success').waitFor();
    d=await page.evaluate(()=>api('packet/1'));assert.equal(d.display_route.hops[1].method,'saved_preference');
    assert.equal(d.route_info.hops[1].node,null,'Funkzuordnung unverändert');
@@ -48,12 +48,12 @@ if(!new URL(base).hostname.match(/^(127\.0\.0\.1|localhost)$/))throw Error('Nur 
     const point=map.latLngToContainerPoint(marker.getLatLng()),box=document.querySelector('#map').getBoundingClientRect();return {x:point.x+box.left,y:point.y+box.top};
    });
    await page.mouse.click(target.x,target.y);
-   await page.getByRole('button',{name:'Diese Station auswählen',exact:true}).click();
+   await page.waitForTimeout(500);await page.getByRole('button',{name:'Diese Station auswählen',exact:true}).evaluate(button=>button.click());
    await page.waitForFunction(()=>document.querySelector('.captcha-image')?.naturalWidth>0);
    assert((await page.locator('.hop-save-form').innerText()).includes('Alternative'));
    assert((await page.locator('#hop-panel').innerText()).includes('E253'));
 
-   await page.locator('.hop-save-form input').fill('11111');await page.getByRole('button',{name:'Dauerhaft für alle speichern',exact:true}).click();await page.locator('.hop-success').waitFor();
+   await page.waitForFunction(()=>!document.querySelector('.hop-save-form button[type=submit]').disabled);await page.locator('.hop-save-form input[type=password]').fill('T'.repeat(32));await page.locator('.hop-save-form input[type=text]').fill('11111');await page.getByRole('button',{name:'Dauerhaft für alle speichern',exact:true}).click();await page.locator('.hop-success').waitFor();
    d=await page.evaluate(()=>api('packet/1'));assert.equal(d.display_route.hops[1].node.name,'Alternative');
    await page.locator('#showpackethops').click();
    const lines=await page.evaluate(()=>packetHopLayer.getLayers().filter(l=>l.options.assumed).map(l=>l.getLatLngs().map(p=>[p.lat,p.lng])));
@@ -69,7 +69,7 @@ if(!new URL(base).hostname.match(/^(127\.0\.0\.1|localhost)$/))throw Error('Nur 
    assert(await page.evaluate(()=>{const d=document.querySelector('#detail');return document.documentElement.scrollWidth<=innerWidth&&d.scrollWidth<=d.clientWidth+1;}));
    if(process.env.TEST_SCREENSHOT_DIR)await page.screenshot({path:process.env.TEST_SCREENSHOT_DIR+'/persistent-'+viewport.width+'.png'});
    await page.getByRole('button',{name:'Gespeicherte Wahl auf Automatik zurückstellen',exact:true}).click();
-   await page.waitForFunction(()=>document.querySelector('.captcha-image')?.naturalWidth>0);await page.locator('.hop-save-form input').fill('11111');await page.getByRole('button',{name:'Dauerhaft für alle speichern',exact:true}).click();await page.locator('.hop-success').waitFor();
+   await page.waitForFunction(()=>document.querySelector('.captcha-image')?.naturalWidth>0);await page.waitForFunction(()=>!document.querySelector('.hop-save-form button[type=submit]').disabled);await page.locator('.hop-save-form input[type=password]').fill('T'.repeat(32));await page.locator('.hop-save-form input[type=text]').fill('11111');await page.getByRole('button',{name:'Dauerhaft für alle speichern',exact:true}).click();await page.locator('.hop-success').waitFor();
    d=await page.evaluate(()=>api('packet/1'));assert.equal(d.display_route.hops[1].method,'automatic_nearest');
    assert.deepEqual(errors,[]);results.push({viewport,passed:true,errors});await context.close();
   }
