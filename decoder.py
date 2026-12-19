@@ -122,7 +122,7 @@ def decode(raw_hex):
 # receiver/transmitter = eigene Empfangs-/Sendestation, probable = Vermutung,
 # ambiguous = mehrere Kandidaten, unknown = unbekannt, out_of_range = zu weit.
 # Diese Funktion setzt bei TX den identitätsgeprüften lokalen Collector voraus.
-def resolve_route(packet,nodes,receiver_id,direction,index=None):
+def resolve_route(packet,nodes,receiver_id,direction,index=None,*,details=True,lookup_cache=None):
     """Never bridge missing/ambiguous hops; direct routes are not RX history."""
     if packet.get('route')!='flood': return {'hops':[], 'segments':[], 'note':'Direktroute: keine beobachtete Wegstrecke'}
     hops=[];receiver=nodes.get(receiver_id);short_candidates={}
@@ -140,15 +140,21 @@ def resolve_route(packet,nodes,receiver_id,direction,index=None):
             hops.append({'hash':prefix,'node':receiver,'state':'transmitter',
                          'method':'local_tx_suffix'})
             continue
-        candidates=index.get(prefix,[]) if index is not None else [n for k,n in nodes.items() if k.startswith(prefix)]
-        known=prefix in index if index is not None else bool(candidates)
-        # Restrict known locations before resolving. Unknown locations remain
-        # candidates: without coordinates they cannot be ruled out geographically.
-        found=[n for n in candidates if not outside_map_radius(n,receiver)]
+        cached=lookup_cache.get(prefix) if lookup_cache is not None else None
+        if cached is None:
+            candidates=index.get(prefix,[]) if index is not None else [n for k,n in nodes.items() if k.startswith(prefix)]
+            known=prefix in index if index is not None else bool(candidates)
+            # Keep unlocated candidates for ambiguity, but they cannot satisfy
+            # the distance test against an adjacent located hop.
+            found=[n for n in candidates if not outside_map_radius(n,receiver)]
+            located=[n for n in found if distance_km(n,receiver) is not None]
+            if lookup_cache is not None and len(lookup_cache)<4096:
+                lookup_cache[prefix]=(known,found,located)
+        else:known,found,located=cached
         state='probable' if len(found)==1 else 'ambiguous' if len(found)>1 else 'out_of_range' if known else 'unknown'
         hops.append({'hash':prefix,'node':found[0] if len(found)==1 else None,'state':state,'candidates':len(found)})
         if len(prefix)==2 and len(found)>1:
-            short_candidates[len(hops)-1]=found
+            short_candidates[len(hops)-1]=found if details else located
     for hop in hops:
         if outside_map_radius(hop.get('node'),receiver):
             hop.update(node=None,state='out_of_range')
@@ -168,7 +174,9 @@ def resolve_route(packet,nodes,receiver_id,direction,index=None):
                 distances=[distance_km(n,a) for a in anchors]
                 if all(d is not None and d<=HOP_RADIUS_KM for d in distances) and all(n['id']!=a['id'] for a in anchors):
                     nearby.append(n)
-            hop.update(nearby_radius_km=HOP_RADIUS_KM,
+                    if not details and len(nearby)>1:break
+            if details:
+                hop.update(nearby_radius_km=HOP_RADIUS_KM,
                        anchors=[{'id':a['id'],'name':a.get('name',a['id'])} for a in anchors],
                        unlocated_candidates=sum(distance_km(n,receiver) is None for n in candidates),
                        nearby_candidates=[{'id':n['id'],'name':n.get('name',n['id']),'lat':n['lat'],'lon':n['lon'],
@@ -183,4 +191,4 @@ def resolve_route(packet,nodes,receiver_id,direction,index=None):
         a,b=left.get('node'),right.get('node')
         if a and b and a['id']!=b['id'] and a.get('lat') is not None and b.get('lat') is not None:
             segments.append({'hop_index':hop_index,'from_id':a['id'],'to_id':b['id'],'from':[a['lat'],a['lon']],'to':[b['lat'],b['lon']],'probable':left['state']=='probable' or right['state']=='probable'})
-    return {'hops':hops,'segments':segments,'note':'Regional vermutete Zuordnung innerhalb 1.000 km um Empfänger. Mehrdeutige 1-Byte-Hops: Kandidaten bis 300 km vom unmittelbar benachbarten zugeordneten Hop; ohne Position nicht räumlich prüfbar. ≈ ist eine Vermutung, kein Identitätsnachweis.'}
+    return {'hops':hops,'segments':segments,'note':'Regional vermutete Zuordnung innerhalb 1.000 km um DB0BI. Mehrdeutige 1-Byte-Hops: Kandidaten bis 300 km vom unmittelbar benachbarten zugeordneten Hop; ohne Position nicht räumlich prüfbar. ≈ ist eine Vermutung, kein Identitätsnachweis.'}

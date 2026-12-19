@@ -4,7 +4,7 @@ const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className
 const date=t=>new Date(t*1000).toLocaleString('de-DE');
 let rows=[],snapshot=null,before=null,generation=0,paused=false,paged=false,pending=false,timer=null,loading=false;
 async function api(path){const r=await meshApiFetch('api/'+path,{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);return r.json();}
-function status(healthy){$('status').className='status '+(healthy?'':'waiting');$('status').textContent=healthy?'Live verbunden':'Stream unterbrochen';}
+function status(healthy){$('status').className='status '+(healthy?'':'waiting');$('status').textContent=healthy?(window.meshLiveMode==='polling'?'Aktuell · 5-s-Abruf':'Live verbunden'):'Stream unterbrochen';}
 function render(){const feed=$('messages');feed.replaceChildren();if(!rows.length)feed.append(el('div','empty',$('showencrypted').checked?'Keine Gruppennachrichten für diese Auswahl.':'Keine lesbaren Gruppennachrichten für diese Auswahl. Verschlüsselte Nachrichten sind ausgeblendet.'));
  for(const m of rows){const card=el('article','group-card'),top=el('div','group-top');top.append(el('strong','',m.channel||'Kanal-Hash '+(m.channel_hash||'unbekannt')),el('time','',date(m.last_seen)));card.append(top);
  if(m.sender)card.append(el('h2','group-sender',m.sender));
@@ -37,5 +37,5 @@ $('showencrypted').checked=false;$('showencrypted').onchange=()=>load();
 $('group').onchange=()=>load();$('period').onchange=()=>load();$('direction').onchange=()=>load();$('more').onclick=()=>load(true);$('refresh').onclick=()=>load();
 $('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'▶ Weiter':'Ⅱ Pause';if(!paused)load();};
 function schedule(){pending=true;if(paused||paged){$('refresh').textContent='Neue Pakete · aktualisieren';return;}if(!timer)timer=setTimeout(()=>{timer=null;if(!paused&&!paged&&!loading)load();},10000);}
-const events=new EventSource('api/events');events.addEventListener('packet',e=>{if(JSON.parse(e.data).kind===5)schedule();});events.addEventListener('status',e=>status(JSON.parse(e.data).healthy));events.addEventListener('resync',schedule);events.onerror=()=>status(false);
+const events=new MeshLiveEvents('api/events');events.addEventListener('packet',e=>{if(JSON.parse(e.data).kind===5)schedule();});events.addEventListener('status',e=>status(JSON.parse(e.data).healthy));events.addEventListener('resync',schedule);events.onerror=()=>status(false);
 setInterval(()=>{if(!paused&&!paged&&!loading)load();},30000);load();

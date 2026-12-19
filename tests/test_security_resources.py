@@ -8,6 +8,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from chat_cache import ChatCache
 from app import events
 from hop_audit import init_audit
+from live_updates import LiveUpdates
 
 
 class ChatCacheTests(unittest.IsolatedAsyncioTestCase):
@@ -34,7 +35,7 @@ class ChatCacheTests(unittest.IsolatedAsyncioTestCase):
 class StreamTests(unittest.IsolatedAsyncioTestCase):
     async def test_per_client_cap_reserves_slots_before_prepare(self):
         db=sqlite3.connect(':memory:');init_audit(db)
-        board=SimpleNamespace(db=db,listeners=set(),status=lambda:{'healthy':True})
+        board=SimpleNamespace(db=db,listeners=set(),live_updates=LiveUpdates(),status=lambda:{'healthy':True})
         app=web.Application();app['board']=board;app['sse_clients']={}
         app.router.add_get('/api/events',events)
         async with TestClient(TestServer(app)) as client:
@@ -42,7 +43,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sorted(r.status for r in responses),[200,200,200,200,429])
             self.assertEqual(len(board.listeners),4)
             with patch('app.blocked_until',return_value=1):
-                for queue in list(board.listeners):queue.put_nowait(('status',{}))
+                for queue in list(board.listeners):queue.put_nowait(('status',{},board.live_updates.cursor))
                 for response in responses:await asyncio.wait_for(response.read(),2)
             self.assertFalse(board.listeners);self.assertFalse(app['sse_clients'])
         db.close()

@@ -1,0 +1,13 @@
+[Unit]
+Description=Limit MeshCore web service access to the device telemetry port
+Before=meshcore-web.service
+After=network-pre.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/sbin/meshcore-device-guard.py
+ExecReload=/usr/bin/python3 /usr/local/sbin/meshcore-device-guard.py
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

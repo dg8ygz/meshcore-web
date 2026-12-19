@@ -9,6 +9,7 @@
 """Observed RX hop frequency; neither end-to-end sessions nor inferred missing hops."""
 import json
 import math
+from collections import OrderedDict
 from decoder import resolve_route,distance_km,MAP_RADIUS_KM
 from reported_quality import ReportedQuality
 
@@ -18,7 +19,7 @@ class Activity:
         self.nodes=nodes;self.index=index;self.receiver=receiver
         self.edges={};self.neighbors={};self.rx_packets=0;self.mapped_packets=0
         self.observed_nodes={}
-        self.route_cache={}
+        self.route_cache=OrderedDict();self.lookup_cache={}
         self.reported_quality=ReportedQuality(nodes,receiver)
     # Ein RX-Paket auswerten. Pro Paket zählt jeder Abschnitt höchstens einmal.
     # Ein fehlender oder mehrdeutiger Hop wird nicht übersprungen.
@@ -30,8 +31,10 @@ class Activity:
         key=(p.get('route'),p.get('origin'),tuple(p.get('path',[])))
         route=self.route_cache.get(key)
         if route is None:
-            route=resolve_route(p,self.nodes,self.receiver,'rx',self.index)
-            if len(self.route_cache)<4096:self.route_cache[key]=route
+            route=resolve_route(p,self.nodes,self.receiver,'rx',self.index,details=False,lookup_cache=self.lookup_cache)
+            self.route_cache[key]=route
+            if len(self.route_cache)>4096:self.route_cache.popitem(last=False)
+        else:self.route_cache.move_to_end(key)
         for hop in route['hops']:
             if hop.get('node') and hop['state']=='probable':
                 key=hop['node']['id']

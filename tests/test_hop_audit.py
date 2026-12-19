@@ -11,6 +11,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient,TestServer
 from api_limits import api_limit_middleware
 from app import save_hop_preference,hop_captcha,events
+from live_updates import LiveUpdates
 from hop_audit import hop_audit_middleware,ip_block_middleware,record_bad_captcha,blocked_until,write_audit
 from hop_preferences import Captchas,Preferences,infer_route
 from test_hop_preferences import fixtures,HOME,A,B
@@ -24,7 +25,7 @@ class AuditHttpTests(unittest.IsolatedAsyncioTestCase):
         self.db.execute('CREATE TABLE packets(id INTEGER PRIMARY KEY)');self.db.execute('INSERT INTO packets VALUES(1)');self.db.commit()
         self.captchas=Captchas()
         self.board=SimpleNamespace(db=self.db,preferences=self.prefs,display_cache={},publish=lambda *args:None,
-            listeners=set(),status=lambda:{'healthy':True},
+            listeners=set(),live_updates=LiveUpdates(),status=lambda:{'healthy':True},
             decorate=lambda row,raw:{'display_route':infer_route(self.base,self.nodes,HOME,{'AA':[self.nodes[A],self.nodes[B]]},self.prefs)})
         trusted={'127.0.0.1','192.0.2.2'}
         app=web.Application(client_max_size=1024,middlewares=[hop_audit_middleware(trusted),ip_block_middleware,api_limit_middleware(trusted=trusted)])
@@ -91,7 +92,7 @@ class AuditHttpTests(unittest.IsolatedAsyncioTestCase):
             for path in ('/','/api/state','/api/hop-captcha'):
                 self.assertEqual((await self.client.get(path,headers=self.headers())).status,403)
             self.assertEqual((await self.client.get('/',headers=self.headers('198.51.100.78'))).status,200)
-            for q in self.board.listeners:q.put_nowait(('status',{'healthy':True}))
+            for q in self.board.listeners:q.put_nowait(('status',{'healthy':True},self.board.live_updates.cursor))
             self.assertEqual(await asyncio.wait_for(stream.content.read(),2),b'')
             self.assertEqual(self.rows()[-1]['blocked_until'],4600)
             # Repeated requests do not extend the fixed ban.

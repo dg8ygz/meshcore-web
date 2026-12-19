@@ -23,7 +23,7 @@ function style(count){const t=data.max_count>1?Math.log(Math.max(1,count))/Math.
 // Die Animationsfläche an die aktuelle Kartengröße anpassen.
 function resize(){const r=$('map').getBoundingClientRect();width=r.width;height=r.height;ratio=Math.min(devicePixelRatio||1,2);canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio);canvas.style.width=width+'px';canvas.style.height=height+'px';map.invalidateSize();}
 new ResizeObserver(resize).observe($('map'));
-// Nach Mindesthäufigkeit und optional direktem DB0BI-Bezug filtern.
+// Nach Mindesthäufigkeit und optional direktem Empfänger-Bezug filtern.
 // Die vorhandenen Serverwerte werden nur dargestellt, nicht neu gemessen.
 function render(){if(!data)return;lines.clearLayers();stations.clearLayers();visibleEdges.clear();const minimum=Number($('minimum').value);$('minlabel').textContent=minimum;const local=$('localonly').checked;const points=new Map([[data.receiver.id,data.receiver]]);$('feed').replaceChildren();
  const edges=data.edges.filter(e=>e.count>=minimum&&(!local||e.from.id===data.receiver.id||e.to.id===data.receiver.id));
@@ -41,7 +41,7 @@ $('home').onclick=()=>map.setView(data?[data.receiver.lat,data.receiver.lon]:[52
 // Den Zustand der Animation am Knopf anzeigen.
 function motionLabel(){$('motion').textContent=motion?'Animation an':'Animation aus';}$('motion').onclick=()=>{motion=!motion;effects=[];motionLabel();};motionLabel();
 $('info').onclick=()=>$('detail').showModal();$('close').onclick=()=>$('detail').close();
-const stream=new EventSource('api/events');stream.addEventListener('packet',ev=>{const p=JSON.parse(ev.data);if(paused||!motion||p.direction!=='rx'||document.hidden)return;for(const s of p.route_info?.segments||[]){const e=visibleEdges.get(key(s.from_id,s.to_id));if(e)effects.push({e,t:performance.now()});}effects=effects.slice(-60);});
+const stream=new MeshLiveEvents('api/events');stream.addEventListener('packet',ev=>{const p=JSON.parse(ev.data);if(paused||!motion||p.direction!=='rx'||document.hidden)return;for(const s of p.route_info?.segments||[]){const e=visibleEdges.get(key(s.from_id,s.to_id));if(e)effects.push({e,t:performance.now()});}effects=effects.slice(-60);});
 // Neue RX-Treffer auf bereits sichtbaren Strecken kurz hervorheben.
 // Der Blitz ist ein visueller Effekt, keine Richtungsmessung.
 function draw(now){ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,width,height);effects=effects.filter(e=>now-e.t<2200);if(motion&&!paused&&!document.hidden)for(const effect of effects){const e=effect.e,st=style(e.count),age=(now-effect.t)/1000,fade=1-age/2.2;const a=map.latLngToContainerPoint([e.from.lat,e.from.lon]),b=map.latLngToContainerPoint([e.to.lat,e.to.lon]);const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy);if(len<2)continue;for(const [weight,opacity]of [[st.width+7,.15],[st.width,.95]]){ctx.beginPath();ctx.moveTo(a.x,a.y);const steps=Math.min(100,Math.max(3,Math.ceil(len/12)));for(let i=1;i<=steps;i++){const t=i/steps,jitter=Math.sin(i*17.3+e.count)*5*Math.sin(Math.PI*t);ctx.lineTo(a.x+dx*t-dy/len*jitter,a.y+dy*t+dx/len*jitter);}ctx.lineWidth=weight;ctx.strokeStyle=`rgba(${st.rgb},${fade*opacity})`;ctx.stroke();}}requestAnimationFrame(draw);}

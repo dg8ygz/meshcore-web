@@ -32,10 +32,15 @@ from groups import groups_api
 from chat_cache import ChatCache
 from collector_watchdog import CollectorWatchdog
 from api_limits import api_limit_middleware
+from transport_security import secure_transport
+from work_limits import work_limit_middleware
+from stream_validation import normalize_frame, parse_line, FrameBudget, MAX_LINE
 from hop_audit import hop_audit_middleware, ip_block_middleware, blocked_until
 from activity import Activity
 from radio_stats import RadioStats
 from board_stats import Statistics
+from live_updates import LiveUpdates
+from packet_filter import normalize_filter, filtered_packets
 from pathlib import Path
 from aiohttp import web
 from decoder import decode,resolve_route,outside_map_radius
@@ -95,7 +100,7 @@ class Board:
         self.nodes={r['id']:json.loads(r['data']) for r in self.db.execute('SELECT * FROM nodes')}
         self.nodes[NODE_ID]={'id':NODE_ID,'name':os.environ.get('RAK_NODE_NAME','Mein MeshCore'),'lat':float(os.environ.get('RAK_LAT','52')),'lon':float(os.environ.get('RAK_LON','8')),'role':2,'verified':True,'source':'local','last_seen':time.time()}
         self.watchdog=CollectorWatchdog()
-        self.listeners=set(); self.connected=False; self.last_frame=0; self.last_heartbeat=0; self.last_packet=0
+        self.listeners=set(); self.live_updates=LiveUpdates(); self.connected=False; self.last_frame=0; self.last_heartbeat=0; self.last_packet=0
         self.heartbeat={}; self.error='Verbindung wird aufgebaut';self.gaps=0;self.duplicates=0;self.invalid=0;self.boot=None;self.last_seq=None
         latest=self.db.execute('SELECT boot,seq,received FROM packets ORDER BY id DESC LIMIT 1').fetchone()
         if latest:
@@ -223,12 +228,13 @@ class Board:
     # Ein neues Ereignis an die wartenden Browser verteilen.
     # Ein zu langsamer Browser erhält eine Aufforderung zum erneuten Laden des Zustands.
     def publish(self,kind,data):
+        cursor=self.live_updates.publish(kind,data)
         for q in list(self.listeners):
             if q.full():
                 # Tell the browser to reload bounded state instead of hiding a gap.
                 while not q.empty(): q.get_nowait()
-                q.put_nowait(('resync',{}))
-            else: q.put_nowait((kind,data))
+                q.put_nowait(('resync',{},cursor))
+            else: q.put_nowait((kind,data,cursor))
     # Momentaufnahme für die Statusanzeige: verbunden reicht nicht allein;
     # auch das letzte Lebenszeichen muss weniger als 20 Sekunden alt sein.
     def status(self):
@@ -258,6 +264,7 @@ class Board:
     # Gültige Pakete speichern, doppelte Sequenzen überspringen, Lücken zählen
     # und neue Knoteninfos sowie Browseranzeigen aktualisieren.
     def receive(self,obj):
+        obj=normalize_frame(obj,NODE_ID)
         now=time.time()
         if not isinstance(obj,dict) or obj.get('v')!=1: raise ValueError('Unbekanntes Streamformat')
         boot=obj.get('boot');seq=obj.get('seq')
@@ -332,18 +339,20 @@ class Board:
     # Die Netzwerkverbindung zum RAK lesen. Bei fehlenden Lebenszeichen
     # oder Verbindungsfehlern schließen und nach drei Sekunden erneut verbinden.
     async def collector(self):
+        frame_budget=FrameBudget()
         while True:
             writer=None
             try:
-                reader,writer=await asyncio.wait_for(asyncio.open_connection(RAK_HOST,RAK_PORT,limit=4096),timeout=6)
+                reader,writer=await asyncio.wait_for(asyncio.open_connection(RAK_HOST,RAK_PORT,limit=MAX_LINE),timeout=6)
                 self.connected=True;self.heartbeat={};self.last_heartbeat=0
                 self.watchdog.connected()
                 self.publish('status',self.status());log.info('Stream verbunden: %s:%s',RAK_HOST,RAK_PORT)
                 while True:
                     line=await asyncio.wait_for(reader.readline(),timeout=20)
                     if not line:raise ConnectionError('Stream geschlossen')
+                    if not frame_budget.admit():raise ConnectionError('Gerätestream überschreitet das Verarbeitungsbudget')
                     try:
-                        self.receive(json.loads(line))
+                        self.receive(parse_line(line))
                         self.watchdog.data()
                     except (ValueError,TypeError,KeyError) as exc:
                         self.invalid+=1;self.error=str(exc)
@@ -397,6 +406,17 @@ async def packets(request):
     if duration:clauses.append('received>=?');args.append(time.time()-duration)
     direction=request.query.get('direction','all')
     if direction in ('rx','tx'):clauses.append('direction=?');args.append(direction)
+    try:query_text,is_hex=normalize_filter(request.query.get('station',''))
+    except ValueError as exc:raise web.HTTPBadRequest(text=str(exc))
+    if query_text:
+        # Bound concurrent full-history searches; never block radio collection.
+        if getattr(b,'packet_searches',0)>=2:
+            raise web.HTTPTooManyRequests(text='Stationssuche ausgelastet. Bitte kurz warten.',headers={'Retry-After':'2'})
+        b.packet_searches=getattr(b,'packet_searches',0)+1
+        try:
+            found=await filtered_packets(b,clauses,args,limit,query_text,is_hex,NODE_ID)
+            return web.json_response({'packets':found})
+        finally:b.packet_searches-=1
     query='SELECT * FROM packets'+(' WHERE '+' AND '.join(clauses) if clauses else '')+' ORDER BY id DESC LIMIT ?'
     rows=b.db.execute(query,args+[limit]).fetchall()
     return web.json_response({'packets':[b.decorate(r) for r in rows]})
@@ -421,7 +441,7 @@ async def hop_captcha(request):
     try:key=request.app['captchas'].issue(session)
     except ValueError as exc:raise web.HTTPTooManyRequests(text=str(exc))
     response=web.json_response({'id':key,'image':'api/hop-captcha/'+key+'.svg','expires_seconds':180},headers={'Cache-Control':'no-store'})
-    response.set_cookie('meshcore-edit-session',session,httponly=True,samesite='Strict',secure=request.headers.get('X-Forwarded-Proto')=='https',max_age=3600,path='/meshcore/')
+    response.set_cookie('meshcore-edit-session',session,httponly=True,samesite='Strict',secure=secure_transport(request),max_age=3600,path='/meshcore/')
     return response
 
 async def hop_captcha_image(request):
@@ -467,6 +487,15 @@ async def save_hop_preference(request):
 # SSE = eine offen gehaltene Webverbindung für laufende Ereignisse.
 # Je Browser gibt es eine begrenzte Warteschlange; langsame Verbindungen
 # dürfen weder die Aufzeichnung noch andere Browser dauerhaft blockieren.
+async def live_updates(request):
+    b=request.app['board']
+    try:payload=b.live_updates.read(request.query.get('cursor'))
+    except ValueError as error:raise web.HTTPBadRequest(text=str(error))
+    payload['status']=b.status()
+    # A finite response with Content-Length also works through buffering proxies.
+    return web.json_response(payload,headers={'Cache-Control':'no-store, max-age=0'})
+
+
 async def events(request):
     b=request.app['board']
     peer=request.get('client_ip') or request.remote
@@ -478,12 +507,12 @@ async def events(request):
     connections[peer]=connections.get(peer,0)+1
     try:
         await response.prepare(request)
-        await response.write(('event: status\ndata: '+json.dumps(b.status())+'\n\n').encode())
+        await response.write(('id: '+b.live_updates.cursor+'\nevent: status\ndata: '+json.dumps(b.status())+'\n\n').encode())
         while True:
-            try:kind,data=await asyncio.wait_for(q.get(),10)
-            except asyncio.TimeoutError:kind,data='status',b.status()
+            try:kind,data,cursor=await asyncio.wait_for(q.get(),10)
+            except asyncio.TimeoutError:kind,data,cursor='status',b.status(),b.live_updates.cursor
             if blocked_until(b.db,request.get('client_ip','unknown')):break
-            await asyncio.wait_for(response.write(('event: '+kind+'\ndata: '+json.dumps(data,separators=(',',':'))+'\n\n').encode()),5)
+            await asyncio.wait_for(response.write(('id: '+cursor+'\nevent: '+kind+'\ndata: '+json.dumps(data,separators=(',',':'))+'\n\n').encode()),5)
     except (ConnectionError,asyncio.TimeoutError,asyncio.CancelledError):pass
     finally:
         b.listeners.discard(q)
@@ -505,7 +534,7 @@ async def lifecycle(app):
 # Webadressen mit den passenden Lesefunktionen verbinden.
 # Der Dienst lauscht lokal; Apache stellt ihn unter /meshcore/ bereit.
 def create_app():
-    app=web.Application(client_max_size=1024,middlewares=[hop_audit_middleware(),ip_block_middleware,api_limit_middleware()])
+    app=web.Application(client_max_size=1024,middlewares=[hop_audit_middleware(),ip_block_middleware,api_limit_middleware(),work_limit_middleware()])
     app['captchas']=Captchas()
     app['editor_digest']=load_editor_digest()
     app['chat_cache']=ChatCache()
@@ -520,9 +549,9 @@ def create_app():
     app.router.add_get('/api/hop-captcha/{id}.svg',hop_captcha_image)
     app.router.add_post('/api/hop-preferences',save_hop_preference)
     app.router.add_get('/quality',quality_page);app.router.add_get('/heatmap',heatmap_page);app.router.add_get('/api/activity',activity_api)
-    app.router.add_get('/api/state',state);app.router.add_get('/api/packets',packets);app.router.add_get('/api/packet/{id}',detail);app.router.add_get('/api/events',events)
+    app.router.add_get('/api/state',state);app.router.add_get('/api/packets',packets);app.router.add_get('/api/packet/{id}',detail);app.router.add_get('/api/events',events);app.router.add_get('/api/live',live_updates)
     app.router.add_static('/static/',ROOT/'static',show_index=False)
     return app
 if __name__=='__main__':
     logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
-    web.run_app(create_app(),host='127.0.0.1',port=8765,access_log=None,shutdown_timeout=5)
+    web.run_app(create_app(),host='127.0.0.1',port=8765,access_log=None,shutdown_timeout=5,handler_cancellation=True)

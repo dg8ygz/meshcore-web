@@ -78,6 +78,7 @@ Die Pfade gelten relativ zu `API_BASE`:
 | GET | `/groups` | Zusammengefasste Gruppennachrichten und Kanalzähler |
 | GET | `/stats?period=day` | Funkzeit, Rauschpegel, Paketaufkommen und Pakettypen |
 | GET | `/events` | Dauerhafter SSE-Ereignisstrom |
+| GET | `/live?cursor=…` | Neue Ereignisse als endliche JSON-Antwort für Proxies ohne SSE |
 | GET | `/hop-captcha` | Captcha für eine gemeinsame Anzeige-Vermutung |
 | GET | `/hop-captcha/{id}.svg` | Captcha-Bild, benötigt dasselbe Session-Cookie |
 | POST | `/hop-preferences` | Anzeige-Vermutung nach Captcha speichern oder entfernen |
@@ -120,6 +121,19 @@ bezogen. Für eine zeitlich gefilterte Paketliste `/packets` nutzen.
 
 Antwort: `{"packets":[...]}`; neueste ID zuerst. Standardlimit 100, Maximum 300;
 ganzzahlige Limits werden auf 1–300 begrenzt. Es gibt hier keinen Seiten-Cursor.
+
+Optional: `station=ABCD12` oder `station=Bergstation`. Der Filter sucht im gesamten
+Pfad nach 1-/2-/3-Byte-IDs (2/4/6 Hexzeichen, optional mit Leerzeichen, `:` oder `-`)
+oder nach einem Teil des angezeigten Stationsnamens, ohne Groß-/Kleinschreibung.
+Hex-Eingaben treffen den Anfang einer längeren ID; unbekannte kurze Hops werden
+nicht zu einer längeren Identität ergänzt. Namen berücksichtigen zugeordnete
+Stationen einschließlich angezeigter Vermutungen, nicht alle ungewählten Kandidaten.
+Ursprung und eigene Station zählen, wenn sie im angezeigten Pfad vorkommen.
+Direktrouten können über vorhandene Pfad-IDs gefunden werden, auch ohne Namen.
+Eine reine Hex-Eingabe mit 2/4/6 Zeichen wird als ID statt als Name interpretiert.
+Leere Eingabe hebt den Stationsfilter auf; maximal 80 Zeichen. Die Suche erfolgt
+vor dem Ergebnislimit über die gespeicherten Pakete im gewählten Zeitraum.
+Maximal zwei Stationssuchen gleichzeitig; weitere erhalten HTTP 429 mit Retry-After.
 
 Wichtige Paketfelder: `id`, `received_at`, `direction`, `kind`, `label`, `seq`,
 `boot`, `device_ts`, `device_time_status`, `rssi`, `snr`, `path`, `packet_hash`,
@@ -219,7 +233,7 @@ enthalten sein, ohne einem bekannten Kanal zugerechnet zu werden.
 
 ### Live: `/events`
 
-Antworttyp `text/event-stream`. Jede Nachricht besteht aus `event:` und
+Antworttyp `text/event-stream`. Jede Nachricht besteht aus `id:`, `event:` und
 `data:` mit JSON, abgeschlossen durch eine Leerzeile.
 
 | Ereignis | Daten / Verhalten des Clients |
@@ -237,9 +251,39 @@ stream.addEventListener('resync', () => { /* Zustand mit GET /api/state neu lade
 ```
 
 Maximal 50 gleichzeitige Streams, je Verbindung 64 gepufferte Ereignisse.
-Es gibt keinen Replay-Cursor und keine Unterstützung für `Last-Event-ID`.
-Nach Unterbrechungen den Zustand neu laden; ein SSE-Reconnect allein füllt keine
-Historienlücke. Der Proxy darf `text/event-stream` nicht komprimieren/puffern.
+`id:` ist ein Cursor für `/live`. SSE selbst wertet `Last-Event-ID` nicht aus;
+nach einem SSE-Reconnect den Zustand neu laden. Der Proxy sollte
+`text/event-stream` nicht komprimieren/puffern.
+
+### Proxy-kompatible Aktualisierung: `/live`
+
+Normale HTTPS-GET-Anfrage, Antwort `application/json` mit `Content-Length` und
+`Cache-Control: no-store`. Alle fünf Sekunden abrufen; der bestehende API-
+Grenzwert und IP-Sperren gelten auch hier. Keine offene Streaming-Verbindung.
+
+```json
+{"cursor":"0123456789abcdef:42","resync":false,"more":false,
+ "events":[{"id":"0123456789abcdef:42","event":"packet","data":{"id":123}}],
+ "status":{"healthy":true}}
+```
+
+Das Beispiel kürzt Paket und Status. `status` ist immer der aktuelle
+Empfängerstatus. `events` enthält maximal 50 Ereignisse in aufsteigender Folge:
+`packet`, `nodes` (nur `{}`, Knoten neu laden) oder `route_preferences`.
+Den zurückgegebenen Cursor beim nächsten Abruf mitgeben. Bei `more:true`
+folgen weitere Seiten; den Abfragetakt und das Rate-Limit weiterhin einhalten.
+
+Der RAM-Puffer hält maximal 256 Ereignisse und 1 MiB Nutzdaten. Ohne Cursor,
+nach einem Dienstneustart oder bei einer Pufferlücke kommt `resync:true`:
+Zustand und Historie neu laden und mit dem neuen Cursor fortfahren.
+Unzulässige Cursor ergeben HTTP 400. Der Puffer ersetzt kein Archiv.
+
+Alle vier Webseiten versuchen zuerst SSE. Bei Verbindungsfehlern oder nach
+20 Sekunden ohne Ereignis wechseln sie für diesen Seitenaufruf auf `/live`.
+Ein Neuladen versucht SSE erneut. Hintergrund-Tabs fragen höchstens alle
+15 Sekunden ab; bei Fehlern verlängert sich das Intervall bis 60 Sekunden,
+`Retry-After` wird zusätzlich berücksichtigt. Blockiert das Büronetz auch
+normale API-Aufrufe, kann dieser Rückfall die Sperre nicht beheben.
 
 ### Anzeige-Vermutungen ändern
 
@@ -281,6 +325,11 @@ Administrationsbefehle: [ADMIN.md](ADMIN.md).
 `400` ungültige Eingabe, `403` Captcha/Änderungsanforderung abgelehnt,
 `404` Paket/Captcha fehlt, `409` veraltete Revision, `413` JSON größer als 1 KiB,
 `429` API-, Captcha- oder SSE-Limit, `503` Bearbeiter-Zugang nicht eingerichtet oder Auswertung ausgelastet.
+Aufwendige Leseabfragen teilen sich zusätzlich zwei Arbeitsplätze und maximal
+vier Warteplätze. Nach zwei Sekunden Wartezeit oder 30 Sekunden Bearbeitung
+folgt `503` mit `Retry-After: 5`. Das betrifft State, Activity, Groups, Packets,
+Stats und Paketdetails. Browserabbrüche geben laufende Leseaufträge frei.
+
 SSE ist auf vier Verbindungen je IP und insgesamt 50 begrenzt. Chat-Auswertungen
 werden für 15 Sekunden geteilt zwischengespeichert (maximal 4 MiB).
 Nur das allgemeine API-Limit garantiert den oben beschriebenen JSON-Fehler und

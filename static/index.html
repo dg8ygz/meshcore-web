@@ -1,11 +1,12 @@
 <!doctype html>
-<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101a23"><title>Empfänger · MeshCore Live</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23101a23'/%3E%3Cpath d='M18 3 8 18h8l-2 11 11-16h-9z' fill='%2368e2c3'/%3E%3C/svg%3E"><link rel="stylesheet" href="static/vendor/leaflet.css"><link rel="stylesheet" href="static/style.css?v=20261213-hops4"></head>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101a23"><title>Empfänger · MeshCore Live</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23101a23'/%3E%3Cpath d='M18 3 8 18h8l-2 11 11-16h-9z' fill='%2368e2c3'/%3E%3C/svg%3E"><link rel="stylesheet" href="static/vendor/leaflet.css"><link rel="stylesheet" href="static/style.css?v=20261219-pathfilter1"></head>
 <body>
 <header><a class="brand" href="./" aria-label="Empfänger MeshCore Startseite"><span class="brand-icon">ϟ</span><span><b>Empfänger<span class="brand-slash"> / </span>MESHCORE</b><small>FUNKNETZ · LOKALES FUNKNETZ</small></span></a><div class="head-right"><nav class="view-tabs" aria-label="Kartenansicht"><a class="selected" href="./">Live</a><a href="heatmap">Heatmap</a><a href="quality">SNR</a><a href="groups">Chat</a><a href="stats">Stats</a></nav><span id="status" class="status waiting"><i></i><span>Verbinde …</span></span><span class="clock" id="clock">--:--:--</span></div></header>
 <main>
 <aside>
 <div class="metrics metrics-compact"><div><b id="rxcount">—</b><span>RX / letzte Stunde</span></div><div><b id="txcount">—</b><span>TX / letzte Stunde</span></div><div><b id="nodecount">—</b><span>Knoten im Zeitraum</span></div><div><b id="lastseen">—</b><span>Letztes Paket</span></div><div><button id="neighborinfo" class="metric-button"><b id="neighborcount">—</b><span>Erkennbare Nachbarn ⓘ</span></button></div><div><button id="airinfo" class="metric-button"><b id="airtime">—</b><span>TX-Airtime · Messintervall ⓘ</span></button></div></div>
 <div class="feed-heading"><h2>Funkverkehr <span id="feedcount">0</span></h2><button id="pause" class="iconbutton" title="Liveansicht pausieren">Ⅱ Pause</button></div>
+<form id="stationfilter" class="station-filter" role="search" aria-label="Funkverkehr nach Station filtern"><div class="station-filter-row"><label class="sr-only" for="stationquery">Stationsname oder 1-, 2-, 3-Byte-ID im Pfad</label><input id="stationquery" type="search" maxlength="80" placeholder="Name oder ID im Pfad" autocomplete="off" spellcheck="false" aria-describedby="stationfilterstatus"><button type="submit" class="iconbutton">Filter anwenden</button></div><small id="stationfilterstatus" role="status">Gesamter Pfad · Name oder ID, z. B. AB / ABCD / ABCDEF</small></form>
 <div class="filters"><label><span class="sr-only">Zeitraum</span><select id="period"><option value="hour">Letzte Stunde</option><option value="day">Letzter Tag</option><option value="week">Letzte Woche</option><option value="all">Gesamte Historie</option></select></label><div class="tabs" role="group" aria-label="Richtung"><button data-dir="all" class="selected">Alle</button><button data-dir="rx">RX</button><button data-dir="tx">TX</button></div></div>
 <div id="feed" class="feed" aria-label="Paketliste"><div class="empty">Warte auf den ersten Empfang …<small>Die Karte lernt Knoten aus signierten Knoteninfos.</small></div></div>
 <div class="aside-footer"><span id="stored">0 Pakete gespeichert</span><button id="info" class="textbutton">Wie liest man die Karte?</button></div>
@@ -14,11 +15,36 @@
 <div class="map-top"><div class="map-title"><span class="live-dot"></span><div><b>Live am Empfänger</b><small>RAK4631 · 869,618 MHz</small></div></div><button id="home" class="mapbutton" title="Zum Standort Empfänger">⌖ Standort</button></div>
 <div id="packetmap" class="packet-map-selection" hidden><span id="packetmaptext"></span><button id="clearpackethops" class="iconbutton" type="button" aria-label="Paket-Hops ausblenden">✕</button></div>
 <div id="offline" class="notice" hidden>Der Paketstream ist unterbrochen. Die letzte Historie bleibt sichtbar.</div>
-<button id="maphint" class="maphint" type="button" title="Zuordnung und fehlende Knotendaten anzeigen">Pfadzuordnung wird geladen …</button>
-<div class="map-bottom"><span><i class="dot mint"></i>Empfang</span><span><i class="dot amber"></i>Aussendung</span><span><i class="dash"></i>≈ Vermuteter Pfad</span><button id="motion" class="textbutton">Animation an</button></div>
+<details id="maplegend" class="map-bottom map-legend">
+<summary>Legende <span class="legend-caption">Blitze · Standorte · Pfade</span></summary>
+<div class="legend-content">
+<div id="legend-live">
+<div class="legend-section"><b>Blitze</b><div class="legend-items">
+<span><svg class="legend-symbol legend-rx" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2 4 14h7l-2 8L21 8h-8z" fill="currentColor"/></svg>RX · Empfang am Empfänger</span>
+<span><svg class="legend-symbol legend-tx" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2 4 14h7l-2 8L21 8h-8z" fill="currentColor"/></svg>TX · Aussendung ab Empfänger</span>
+</div></div>
+<div class="legend-section"><b>Standorte</b><div class="legend-items">
+<span><i class="legend-symbol legend-station" aria-hidden="true"><i class="station-dot home"></i></i>Empfänger · eigene Station</span>
+<span title="Knoteninfo, auch weitergeleitet, oder regional zugeordneter Hop in unseren RX-Paketen"><i class="legend-symbol legend-station" aria-hidden="true"><i class="station-dot"></i></i>Beobachtete Station</span>
+<span><i class="legend-symbol legend-station" aria-hidden="true"><i class="station-dot assumed"></i></i>Anzeige-Vermutung</span>
+</div></div>
+<p class="legend-note">Beobachtet bedeutet nicht direkt gehört. Dunkelblaue Raute = unbestätigte Zuordnung.</p>
+</div>
+<div id="legend-hops" hidden>
+<div class="legend-section"><b>Hop-Punkte</b><div class="legend-items">
+<span><svg class="legend-symbol legend-rx" viewBox="0 0 30 24" aria-hidden="true"><circle cx="15" cy="12" r="8" fill="currentColor" fill-opacity=".35" stroke="currentColor" stroke-width="3"/></svg>Ursprung / eigene Station</span>
+<span><svg class="legend-symbol legend-hypothesis" viewBox="0 0 30 24" aria-hidden="true"><circle cx="15" cy="12" r="8" fill="var(--hypothesis-fill)" fill-opacity=".35" stroke="currentColor" stroke-width="3" stroke-dasharray="3 3"/></svg>Vermuteter Hop</span>
+<span id="legend-candidates" hidden><svg class="legend-symbol legend-hypothesis" viewBox="0 0 30 28" aria-hidden="true"><circle cx="15" cy="14" r="11" fill="var(--hypothesis-fill)" fill-opacity=".7" stroke="currentColor" stroke-width="4"/></svg>Auswählbarer Kandidat</span>
+</div></div>
+<p id="legend-context" class="legend-note" hidden>Blasse Punkte zeigen den übrigen Pfad als Orientierung.</p>
+<p class="legend-note">Blaue Punkte und Linien sind Vermutungen, kein Nachweis eines Funkwegs.</p>
+</div>
+<div class="legend-section"><b>Pfade</b><div class="legend-items"><span><svg class="legend-symbol legend-path" viewBox="0 0 36 24" aria-hidden="true"><path d="M2 17 12 7 23 15 34 5" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="4 4"/></svg>≈ Gestrichelt = vermuteter Verlauf</span></div></div>
+<div class="legend-footer"><button id="motion" class="textbutton">Animation an</button><small id="legend-paused" hidden>Hop-Ansicht · Liveblitze ruhen</small></div>
+</div></details>
 <div class="health"><span id="heartbeat">Heartbeat: —</span><span id="loss">Pufferverluste: —</span></div>
 </section>
 </main>
 <dialog id="detail"><div class="dialog-header"><h2 id="detailtitle">Paketdetails</h2><button id="close" class="iconbutton" aria-label="Schließen">✕</button></div><div id="detailbody"></div></dialog>
-<script src="static/vendor/leaflet.js"></script><script src="static/node-links.js?v=20261213-links1"></script><script src="static/api-client.js?v=20261213-limit1"></script><script src="static/app.js?v=20261216-security1"></script>
+<script src="static/vendor/leaflet.js"></script><script src="static/node-links.js?v=20261213-links1"></script><script src="static/api-client.js?v=20261213-limit1"></script><script src="static/live-events.js?v=20261214-poll1"></script><script src="static/app.js?v=20261219-legend2"></script>
 </body></html>

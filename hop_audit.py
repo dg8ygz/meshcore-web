@@ -110,6 +110,7 @@ def hop_audit_middleware(trusted=None):
 
     @web.middleware
     async def middleware(request, handler):
+        request['trusted_proxy_ips'] = trusted
         request['client_ip'] = client_ip(request, trusted)
         if request.method != 'POST' or not request.path.endswith('/api/hop-preferences'):
             return await handler(request)

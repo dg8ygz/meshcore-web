@@ -4,7 +4,7 @@ import hmac
 import os
 from pathlib import Path
 from aiohttp import web
-from api_limits import address, trusted_proxies
+from transport_security import secure_transport, local_editor_transport
 
 
 def load_editor_digest():
@@ -26,10 +26,8 @@ def require_editor(request):
     if digest is None:
         audit['reason'] = 'editor_unconfigured'
         raise web.HTTPServiceUnavailable(text='Gemeinsame Änderungen sind derzeit gesperrt.')
-    peer = address(request.remote)
-    secure = request.secure or (peer in trusted_proxies() and request.headers.get('X-Forwarded-Proto') == 'https')
-    # Allow a local SSH tunnel / isolated tests, but not HTTP through a proxy.
-    local = peer in {'127.0.0.1', '::1'} and 'X-Forwarded-For' not in request.headers
+    secure = secure_transport(request)
+    local = local_editor_transport(request)
     if not secure and not local:
         audit['reason'] = 'editor_https_required'
         raise web.HTTPForbidden(text='Bearbeiten ist nur über HTTPS oder einen lokalen SSH-Tunnel möglich.')

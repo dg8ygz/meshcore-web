@@ -140,3 +140,48 @@ root mit `cat /etc/meshcore-editor` anzeigen. systemd reicht es mit `LoadCredent
 an den Dienst weiter; die Anwendung hält nur einen Vergleichsdigest. Für einen
 Passwortwechsel die Datei sicher ersetzen und den Dienst neu starten.
 Zum Bearbeiten HTTPS oder einen auf localhost endenden SSH-Tunnel verwenden.
+
+
+## Eingabegrenzen und Protokolle
+
+Der lokale Apache normalisiert den HTTPS-Status. Nur der konfigurierte vorgeschaltete
+Proxy darf HTTPS bestätigen; Bearbeiter-Freigabe und Secure-Cookie nutzen dieselbe
+Prüfung. Direkter HTTP-Lesezugang bleibt möglich. Anfragekörper sind auch am
+Apache auf 1 KiB begrenzt.
+
+Aufwendige API-Leseabfragen haben ein gemeinsames Arbeitsbudget: zwei aktiv,
+vier wartend, zwei Sekunden Wartezeit, 30 Sekunden Bearbeitungszeit. Überlast
+liefert 503/Retry-After. Die Laufzeitgrenze wirkt an asynchronen Unterbrechungspunkten;
+sie ersetzt weder Datenmengenlimits noch die systemd-Speichergrenze.
+
+Der Collector übernimmt nur definierte Felder mit geprüften Typen, Wertebereichen
+und Paketlängen. JSON-Zeilen sind auf 4096 Byte begrenzt; doppelte Felder und
+nicht endliche Zahlen werden abgewiesen. Das Verarbeitungsbudget erlaubt
+50 Zeilen/s mit 128 Zeilen kurzzeitigem Vorrat, auch über Wiederverbindungen hinweg.
+Ungültige optionale Funkmesswerte werden verworfen, ohne gültige Heartbeats zu verlieren.
+
+`meshcore-device-guard.service` beschränkt den Dienstnutzer am konfigurierten RAK
+auf dessen Telemetrie-Port. Konfiguration: `/etc/meshcore-device-guard.json`;
+Anwendung über `systemctl reload meshcore-device-guard`. Änderungen von Geräte-IP
+oder Port müssen in Anwendung und Guard übereinstimmen. Andere Firewalltabellen
+werden nicht verändert. Die Gerätesoftware muss den Collector ebenfalls als
+zulässigen Client einschränken (siehe Firmware-README).
+
+**Verbleibende Grenze:** Der TCP-Gerätestream bleibt unverschlüsselt und vertraut
+dem Netzpfad. Geräte-ID und IP-Freigabe ersetzen keine kryptografische
+Gegenstellen-Authentisierung. Die HTTP-WAF schützt diesen Gerätekanal nicht.
+
+Auf der VM liegen die Apache-Protokolle wie gewohnt unter `/var/log/apache2/`:
+
+```sh
+sudo tail -n 50 /var/log/apache2/access.log
+sudo tail -n 50 /var/log/apache2/error.log
+sudo journalctl -u meshcore-web --since "1 hour ago" --no-pager
+```
+
+Apache rotiert täglich und bewahrt 14 Rotationen auf. Bei weitergeleiteten
+Aufrufen kann das Access-Log die Proxy-Adresse zeigen; die ursprüngliche Client-IP
+steht im Access-Log des vorgeschalteten Proxys beziehungsweise im privaten
+Änderungs-Audit. Fehlende/ungültige Geräteframes und Arbeitslimits erscheinen im
+Dienstjournal; Limitmeldungen sind gedrosselt. Kennwörter, Cookies und vollständige
+Anfragekörper werden dafür nicht protokolliert.
