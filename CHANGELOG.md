@@ -1,5 +1,13 @@
 # Änderungen
 
+## 20.12.2026
+
+- Livekarte: SF8 und CR 4/8 unter Empfängermodell und Frequenz ergänzt.
+  SF bezeichnet den Spreading Factor, CR die Coding Rate. Die Beschriftung
+  ist statisch in `static/index.html`; bei anderen Funkparametern anpassen.
+
+Prüfung: öffentlich ausgelieferte Livekarte HTTP 200 mit ergänzter Beschriftung.
+
 ## 19.12.2026
 
 - Vollständige Debian-Installation mit Paketliste, Apache-Modulen, systemd,
