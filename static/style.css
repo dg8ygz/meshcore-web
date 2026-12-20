@@ -75,3 +75,6 @@
 .station-filter button{white-space:nowrap;flex-shrink:0;font-size:11px}
 .station-filter small{display:block;color:var(--muted);font-size:10px;line-height:1.4;margin-top:5px;overflow-wrap:anywhere}
 .station-filter input:focus-visible,.station-filter button:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+
+/* Keep packet metadata readable on narrow displays. */
+.packet-signal{flex-wrap:wrap;column-gap:12px;row-gap:4px}.packet-region{overflow-wrap:anywhere}

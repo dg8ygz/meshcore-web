@@ -376,3 +376,20 @@ nach Typnummer aufgelöst; unbekannte/nicht dekodierbare Pakete gehören nicht
 zu dieser Top-4-Auswahl. `history_since` markiert den Beginn der verfügbaren
 Stundensummen. Die erste erfasste und laufende Stunde können unvollständig sein.
 Die Summen bleiben in `packet_hourly` unabhängig vom Rohpaketlimit erhalten.
+
+
+### Routingregionen
+
+Paketobjekte in Liste, Detailansicht und Live-Ereignissen enthalten `region`:
+`status` (`known`, `unscoped`, `unknown`, `ambiguous`, `unavailable`), `names`
+(Liste passender öffentlicher Regionsnamen ohne `#`) und `code` (vier Hexzeichen
+oder null). Die Zuordnung bezieht sich auf den ersten Transportcode; sie ist
+kein Nachweis für Senderstandort oder Chatkanal. Unbekannte private Regionen
+werden nicht aufgelöst. Die bekannte öffentliche Namensliste steht in regions.py.
+
+`GET api/stats?period=hour|day|week` enthält zusätzlich `regions`: `items` mit
+`label`, `rx`, `tx`, `total`, absteigend nach Gesamtanzahl; außerdem `total`,
+`history_since`, `backfill_complete`, `generated_at`. Fehlende oder unbekannte
+Regionen zählen separat. Jeder RX-/TX-Vorgang zählt einmal über seine Paket-ID,
+Funkwiederholungen zählen mit. Die Regionshistorie bleibt sieben Tage erhalten.
+Solange `backfill_complete` false ist, wird das Rohpaketarchiv noch nachgetragen.

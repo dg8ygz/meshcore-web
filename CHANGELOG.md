@@ -2,6 +2,20 @@
 
 ## 20.12.2026
 
+- Live-Paketliste: „Hop/Hops“ statt „Pfadkürzel“, Region direkt dahinter;
+  Region zusätzlich in den Paketdetails.
+- Stats: Regionsbalken oberhalb „Zähler und Datenquellen“, getrennt nach RX/TX,
+  nach Häufigkeit sortiert und für Stunde, Tag oder Woche abrufbar.
+- Sieben Tage Regionszähler unabhängig vom Roharchiv; vorhandene Pakete werden
+  in kleinen Batches nachgetragen. Paket-IDs verhindern Doppelzählungen.
+- Nur bekannte öffentliche Routingregionen werden zugeordnet. Fehlende,
+  unbekannte und mehrdeutige Kennungen erscheinen getrennt. Keine Zuordnung
+  zu privaten Chatkanälen oder Senderstandorten. API-Felder in API.md erklärt.
+
+Prüfung der Regionsänderung: 48 Python-Tests; Playwright auf Desktop/Mobil
+für Liste, Details, Regionsbalken, Zeitraumwechsel und Leer-/Fehlerzustände.
+
+
 - Livekarte: SF8 und CR 4/8 unter Empfängermodell und Frequenz ergänzt.
   SF bezeichnet den Spreading Factor, CR die Coding Rate. Die Beschriftung
   ist statisch in `static/index.html`; bei anderen Funkparametern anpassen.

@@ -11,6 +11,7 @@
 
 """MeshCore v1 wire decoder, matching repeater-v1.19.0 (a292187)."""
 import hashlib
+from regions import decode_region
 import math
 import struct
 from functools import lru_cache
@@ -71,6 +72,7 @@ def decode(raw_hex):
         result['path']=[raw[pos+i:pos+i+width].hex().upper() for i in range(0,size,width)]
     payload=raw[pos+size:]
     if len(payload)>184: raise ValueError('Nutzdaten zu lang')
+    result['region']=decode_region(raw_hex)
     # Group RX/TX copies by type and payload, independent of growing flood path.
     result['packet_hash']=hashlib.sha256(bytes([kind])+payload).hexdigest()[:24]
     if trace:

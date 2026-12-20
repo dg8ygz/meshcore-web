@@ -44,6 +44,19 @@
   $('types-total').textContent=fmt(data.total)+' Ereignisse · RX + TX im Zeitraum';$('types').replaceChildren();const max=Math.max(1,...data.types.map(t=>t.total));
   for(const t of data.types){const row=document.createElement('div');row.className='type-row';const label=document.createElement('span');label.textContent=t.label;const track=document.createElement('div');track.className='type-track';track.setAttribute('role','img');track.setAttribute('aria-label',`${t.label}: RX ${t.rx}, TX ${t.tx}`);track.title=`RX ${fmt(t.rx)} · TX ${fmt(t.tx)}`;for(const key of ['rx','tx']){const part=document.createElement('span');part.className=key;part.style.width=(100*t[key]/max)+'%';track.append(part);}const total=document.createElement('span');total.textContent=fmt(t.total);row.append(label,track,total);$('types').append(row);}
   if(!data.types.length)$('types').textContent='Keine archivierten Pakete im Zeitraum.';
+  const regions=data.regions||{},items=regions.items||[],peak=Math.max(1,...items.map(t=>t.total));
+  $('regions-total').textContent=fmt(regions.total||0)+' Ereignisse · RX + TX im Zeitraum · nach Häufigkeit sortiert';
+  $('regions').replaceChildren();
+  for(const t of items){
+   const row=document.createElement('div');row.className='type-row';
+   const label=document.createElement('span');label.textContent=t.label;
+   const track=document.createElement('div');track.className='type-track';track.setAttribute('role','img');
+   track.setAttribute('aria-label',`${t.label}: RX ${t.rx}, TX ${t.tx}`);track.title=`RX ${fmt(t.rx)} · TX ${fmt(t.tx)}`;
+   for(const key of ['rx','tx']){const part=document.createElement('span');part.className=key;part.style.width=(100*t[key]/peak)+'%';track.append(part);}
+   const total=document.createElement('span');total.textContent=fmt(t.total);row.append(label,track,total);$('regions').append(row);
+  }
+  if(!items.length)$('regions').textContent='Noch keine Regionsdaten im Zeitraum.';
+  $('regions-history').textContent=(!regions.backfill_complete?'Archiv wird noch ausgewertet. ':'')+(regions.history_since?'Erfasste Historie ab '+stamp(regions.history_since)+'. ':'')+'Regionszähler bleiben sieben Tage erhalten, unabhängig vom Rohpaketarchiv.';
   $('stream-dropped').textContent=fmt(s.heartbeat?.dropped)+(s.healthy?'':' · letzter Stand');$('sequence-gaps').textContent=fmt(s.sequence_gaps);$('invalid').textContent=fmt(s.invalid_frames);
   $('updated').textContent='Stand: '+stamp(data.generated_at)+' · Aktualisierung alle 30 Sekunden.';
  }

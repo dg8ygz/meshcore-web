@@ -38,6 +38,8 @@ from stream_validation import normalize_frame, parse_line, FrameBudget, MAX_LINE
 from hop_audit import hop_audit_middleware, ip_block_middleware, blocked_until
 from activity import Activity
 from radio_stats import RadioStats
+from regions import decode_region
+from region_stats import RegionStatistics
 from board_stats import Statistics
 from live_updates import LiveUpdates
 from packet_filter import normalize_filter, filtered_packets
@@ -109,6 +111,7 @@ class Board:
         self.last_cleanup=0
         self.activity_cache={};self.activity_lock=asyncio.Lock();self.radio=RadioStats()
         self.statistics=Statistics(self.db)
+        self.region_statistics=RegionStatistics(self.db)
         previous=self.statistics.latest()
         if previous:self.radio.previous=previous;self.radio.current=previous
         self.observed={r['hash']:r['last_seen'] for r in self.db.execute('SELECT * FROM observed_hashes')}
@@ -247,6 +250,7 @@ class Board:
         if p.get('kind') in (9,11):
             try:p.update(decode(p.get('raw','')))
             except ValueError:pass
+        if 'region' not in p:p['region']=decode_region(p.get('raw'))
         p['device_time_status']=device_time_status(p)
         p['route_info']=resolve_route(p,self.route_nodes,NODE_ID,row['direction'],self.node_index)
         # Anzeige-Vermutungen separat halten: Heatmap/SNR und gespeicherte
@@ -295,6 +299,7 @@ class Board:
         cursor=self.db.execute('INSERT OR IGNORE INTO packets(received,boot,seq,direction,kind,hash,data) VALUES(?,?,?,?,?,?,?)',(now,boot,seq,obj['dir'],p['kind'],p['packet_hash'],json.dumps(p,separators=(',',':'))))
         if not cursor.rowcount: self.duplicates+=1;return
         self.statistics.record_packet(now,p['kind'],obj['dir'])
+        self.region_statistics.record(cursor.lastrowid,now,obj['dir'],p.get('region') or decode_region(obj['raw']))
         if self.boot==boot and self.last_seq is not None and seq>self.last_seq+1:self.gaps+=seq-self.last_seq-1
         self.boot=boot;self.last_seq=seq;self.last_packet=now
         nodes_changed=self.remember_path(p.get('path',[]) if obj['dir']=='rx' and p.get('route')=='flood' else [],now)
@@ -393,7 +398,7 @@ async def stats_api(request):
     b=request.app['board']
     try:payload=b.statistics.summary(request.query.get('period','day'))
     except ValueError as exc:raise web.HTTPBadRequest(text=str(exc))
-    return web.json_response(dict(payload,status=b.status(),receiver=b.nodes[NODE_ID]['name']),headers={'Cache-Control':'no-store'})
+    return web.json_response(dict(payload,regions=b.region_statistics.summary(request.query.get('period','day')),status=b.status(),receiver=b.nodes[NODE_ID]['name']),headers={'Cache-Control':'no-store'})
 
 async def groups_page(request):return web.FileResponse(ROOT/'static/groups.html')
 # Die Paketliste nach Zeitraum und Richtung filtern; maximal 300 pro Abruf.
@@ -525,7 +530,10 @@ async def index(request):return web.FileResponse(ROOT/'static/index.html')
 # Aufgaben stoppen und die Datenbankverbindung schließen.
 async def lifecycle(app):
     app['board']=Board();task=asyncio.create_task(app['board'].watchdog.run(app['board'].collector));ref_task=asyncio.create_task(app['board'].reference_loop())
+    region_task=asyncio.create_task(app['board'].region_statistics.seed())
     yield
+    region_task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):await region_task
     task.cancel();ref_task.cancel()
     with contextlib.suppress(asyncio.CancelledError):await task
     with contextlib.suppress(asyncio.CancelledError):await ref_task

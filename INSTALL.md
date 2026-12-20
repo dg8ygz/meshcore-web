@@ -202,3 +202,17 @@ Datenbank bereits ohne dieses zusätzliche Paket verwenden.
 Referenzen: [Debian python3-venv](https://packages.debian.org/trixie/python3-venv),
 [Apache Header-Verarbeitung](https://httpd.apache.org/docs/2.4/mod/mod_headers.html),
 [aiohttp](https://docs.aiohttp.org/en/stable/).
+
+
+### Öffentliche Routingregionen
+
+`regions.py` enthält die bekannten öffentlichen Regionsnamen in `PUBLIC_REGIONS`.
+Für einen anderen Standort diese Liste entsprechend der Repeater-Konfiguration
+anpassen. Private Regionsschlüssel werden nicht benötigt oder gesucht.
+
+Beim ersten Start nach diesem Update entstehen die zusätzlichen SQLite-Tabellen
+`region_events` und `region_meta` in der bestehenden Anwendungsdatenbank.
+Vorhandene Rohpakete werden schrittweise nachgetragen; die Stats-Seite zeigt den
+Fortschritt als Hinweis. Die Regionszählung behält sieben Tage, auch wenn das
+Roharchiv früher bereinigt wird. Bei bereits gelöschten Rohpaketen kann keine
+ältere Regionshistorie rekonstruiert werden. Rohpakete bleiben unverändert.
